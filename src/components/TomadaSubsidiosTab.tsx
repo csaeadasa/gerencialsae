@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
-import { Plus, Tag, Edit3, Trash2, Check, X, FileText, MessageSquare, Save, ArrowLeft, ArrowRight, CornerDownRight, Search, ArrowUpDown, ArrowUp, ArrowDown, Users, Lock, AlertTriangle, AlertCircle, RefreshCw, FileCode, PlusCircle, Wrench, Paperclip, Upload, CheckCircle2, ChevronDown, ChevronUp, CheckCircle, Eye, EyeOff, Columns, Sparkles, BarChart2, PieChart as PieChartIcon, FileSpreadsheet, Download, ScrollText, Copy, Printer, CheckCheck, RotateCcw, Table as TableIcon, FileCheck, Info, Move, List, Ban, Layers, FolderTree, Hash, Mic, Building, Mail, ShieldAlert, ShieldCheck, Book } from "lucide-react";
+import { Plus, Tag, Edit3, Trash2, Check, X, FileText, MessageSquare, Save, ArrowLeft, ArrowRight, CornerDownRight, Search, ArrowUpDown, ArrowUp, ArrowDown, Users, Lock, AlertTriangle, AlertCircle, RefreshCw, FileCode, PlusCircle, Wrench, Paperclip, Upload, CheckCircle2, ChevronDown, ChevronUp, CheckCircle, Eye, EyeOff, Columns, Sparkles, BarChart2, PieChart as PieChartIcon, FileSpreadsheet, Download, ScrollText, Copy, Printer, CheckCheck, RotateCcw, Table as TableIcon, FileCheck, Info, Move, List, Ban, Layers, FolderTree, Hash, Mic, Building, Mail, ShieldAlert, ShieldCheck, Book, Link2 } from "lucide-react";
 import { ResolutionDetailsModal } from "./ResolutionDetailsModal";
 import * as XLSX from "xlsx";
 import * as diff from "diff";
@@ -2042,6 +2042,45 @@ export const TomadaSubsidiosTab: React.FC<TomadaSubsidiosTabProps> = ({ showToas
   const [filterMeio, setFilterMeio] = useState("TODOS");
   const [filterStatus, setFilterStatus] = useState("TODOS");
   const [sortConfig, setSortConfig] = useState<{ key: keyof TomadaSubsidio | "status"; direction: "asc" | "desc" }>({ key: "dataInicio", direction: "desc" });
+  const [collapsedStatusGroups, setCollapsedStatusGroups] = useState<{ abertas: boolean; fechadas: boolean }>({
+    abertas: false,
+    fechadas: false,
+  });
+  const [copiedDirectLink, setCopiedDirectLink] = useState(false);
+
+  const handleCopyDirectAccessLink = () => {
+    const directUrl = "https://gerencialsae.vercel.app/?redirect=reg_subsidios";
+    try {
+      sessionStorage.setItem("adasa_post_login_redirect_tab", "reg_subsidios");
+      localStorage.setItem("adasa_post_login_redirect_tab", "reg_subsidios");
+      window.history.replaceState({}, "", "/?redirect=reg_subsidios");
+    } catch {
+      // ignore storage/history errors
+    }
+    const onSuccess = () => {
+      setCopiedDirectLink(true);
+      setTimeout(() => setCopiedDirectLink(false), 2500);
+      showToast(
+        "Link Externo Copiado!",
+        "Link copiado (https://gerencialsae.vercel.app/?redirect=reg_subsidios). Caso o usuário não esteja logado ou cadastrado, poderá entrar ou se cadastrar como Participante (EXTERNA/EX) e será direcionado diretamente para Participação Social.",
+        "success"
+      );
+    };
+    const fallbackCopy = () => {
+      const input = document.createElement("input");
+      input.value = directUrl;
+      document.body.appendChild(input);
+      input.select();
+      document.execCommand("copy");
+      document.body.removeChild(input);
+      onSuccess();
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(directUrl).then(onSuccess).catch(fallbackCopy);
+    } else {
+      fallbackCopy();
+    }
+  };
 
   const getStatus = (dataInicio?: string, dataFim?: string) => {
     if (!dataInicio || !dataFim) return "Fechada";
@@ -2101,6 +2140,32 @@ export const TomadaSubsidiosTab: React.FC<TomadaSubsidiosTabProps> = ({ showToas
       return 0;
     });
   }, [filteredTomadas, sortConfig]);
+
+  const groupedTomadas = useMemo(() => {
+    const abertas: TomadaSubsidio[] = [];
+    const fechadas: TomadaSubsidio[] = [];
+    sortedFilteredTomadas.forEach((tomada) => {
+      if (getStatus(tomada.dataInicio, tomada.dataFim).startsWith("Aberta")) {
+        abertas.push(tomada);
+      } else {
+        fechadas.push(tomada);
+      }
+    });
+    return [
+      {
+        key: "abertas" as const,
+        label: "Participações Sociais Abertas (Recebendo Contribuições)",
+        items: abertas,
+        isAberta: true,
+      },
+      {
+        key: "fechadas" as const,
+        label: "Participações Sociais Fechadas / Encerradas",
+        items: fechadas,
+        isAberta: false,
+      },
+    ].filter((group) => group.items.length > 0);
+  }, [sortedFilteredTomadas]);
 
   const handleSort = (key: keyof TomadaSubsidio | "status") => {
     setSortConfig(prev => {
@@ -11434,7 +11499,22 @@ export const TomadaSubsidiosTab: React.FC<TomadaSubsidiosTabProps> = ({ showToas
             Módulo de consultas públicas e tomadas de subsídios na elaboração de resoluções.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <button
+            type="button"
+            onClick={handleCopyDirectAccessLink}
+            title="Copiar link direto para enviar por e-mail (exige login e redireciona automaticamente para esta página)"
+            className={cn(
+              "flex items-center gap-2 px-4 py-3 rounded-xl text-xs font-bold uppercase tracking-wider transition-all border cursor-pointer shadow-xs",
+              copiedDirectLink
+                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                : "bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200"
+            )}
+          >
+            {copiedDirectLink ? <Check size={15} className="text-emerald-600" /> : <Link2 size={15} className="text-indigo-600" />}
+            <span>{copiedDirectLink ? "Link Copiado!" : "Link Externo"}</span>
+          </button>
+
           {canCreateSubsidios && (
             <button
               onClick={() => handleOpenCreate()}
@@ -11528,91 +11608,187 @@ export const TomadaSubsidiosTab: React.FC<TomadaSubsidiosTabProps> = ({ showToas
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {sortedFilteredTomadas.map(tomada => {
-                  const status = getStatus(tomada.dataInicio, tomada.dataFim);
-                  const isAberta = status.startsWith("Aberta");
+                {sortedFilteredTomadas.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-5 py-10 text-center text-sm font-medium text-slate-400">
+                      Nenhuma participação social encontrada para os filtros selecionados.
+                    </td>
+                  </tr>
+                ) : (
+                  groupedTomadas.map((group) => {
+                    const isCollapsed = collapsedStatusGroups[group.key];
+                    return (
+                      <React.Fragment key={group.key}>
+                        <tr
+                          onClick={() =>
+                            setCollapsedStatusGroups((prev) => ({
+                              ...prev,
+                              [group.key]: !prev[group.key],
+                            }))
+                          }
+                          className={cn(
+                            "cursor-pointer select-none transition-colors border-y",
+                            group.isAberta
+                              ? "bg-emerald-50/70 hover:bg-emerald-50 border-emerald-200/70"
+                              : "bg-slate-100/80 hover:bg-slate-100 border-slate-200/80"
+                          )}
+                        >
+                          <td
+                            colSpan={7}
+                            className={cn(
+                              "px-5 py-3 border-l-4",
+                              group.isAberta ? "border-l-emerald-500" : "border-l-slate-400"
+                            )}
+                          >
+                            <div className="flex items-center justify-between gap-3">
+                              <div className="flex items-center gap-2.5">
+                                {group.isAberta ? (
+                                  <CheckCircle2 size={15} className="text-emerald-600 shrink-0" />
+                                ) : (
+                                  <Lock size={15} className="text-slate-500 shrink-0" />
+                                )}
+                                <span
+                                  className={cn(
+                                    "text-xs font-black uppercase tracking-wider",
+                                    group.isAberta ? "text-emerald-800" : "text-slate-700"
+                                  )}
+                                >
+                                  {group.label}
+                                </span>
+                                <span
+                                  className={cn(
+                                    "text-[10px] font-black px-2 py-0.5 rounded-full",
+                                    group.isAberta
+                                      ? "bg-emerald-100 text-emerald-800 border border-emerald-200/70"
+                                      : "bg-slate-200/80 text-slate-700 border border-slate-300/60"
+                                  )}
+                                >
+                                  {group.items.length} {group.items.length === 1 ? "registro" : "registros"}
+                                </span>
+                              </div>
+                              <div
+                                className={cn(
+                                  "flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-lg bg-white border transition-colors",
+                                  group.isAberta
+                                    ? "text-emerald-700 border-emerald-200/80 hover:bg-emerald-50"
+                                    : "text-slate-600 border-slate-200 hover:bg-slate-50"
+                                )}
+                              >
+                                <span>{isCollapsed ? "Expandir" : "Recolher"}</span>
+                                {isCollapsed ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
+                              </div>
+                            </div>
+                          </td>
+                        </tr>
+                        {!isCollapsed &&
+                          group.items.map((tomada) => {
+                            const status = getStatus(tomada.dataInicio, tomada.dataFim);
+                            const isAberta = status.startsWith("Aberta");
 
-                  return (
-                    <tr key={tomada.id} className="hover:bg-slate-50/40 transition-colors cursor-pointer align-top" onClick={() => handleOpenPublicView(tomada)}>
-                      <td className="px-5 py-4 font-semibold text-slate-700">
-                        <span className="text-sm font-bold text-slate-800">{tomada.numero}</span>
-                      </td>
-                      <td className="px-5 py-4 whitespace-nowrap">
-                        <span className={cn(
-                          "px-2 py-1 rounded-md text-[10px] uppercase font-bold tracking-wider border",
-                          tomada.meioParticipacao === "Consulta Pública"
-                            ? "bg-sky-50 text-sky-700 border-sky-200"
-                            : "bg-indigo-50 text-indigo-700 border-indigo-200"
-                        )}>
-                          {tomada.meioParticipacao || "Tomada de Subsídios"}
-                        </span>
-                      </td>
-                      <td className="px-5 py-4">
-                        <div className="text-sm font-bold text-slate-800 mb-0.5">{tomada.title}</div>
-                        <div className="text-xs text-slate-500 line-clamp-2">{tomada.objeto}</div>
-                      </td>
-                      <td className="px-5 py-4 whitespace-nowrap">
-                        <span className={cn(
-                          "px-2 py-1 rounded-md text-[10px] uppercase font-bold tracking-wider border",
-                          tomada.tipoResolucao === "alteracao"
-                            ? "bg-amber-50 text-amber-700 border-amber-200"
-                            : "bg-emerald-50 text-emerald-700 border-emerald-200"
-                        )}>
-                          {tomada.tipoResolucao === "alteracao" ? "Alteração de Norma" : "Nova Norma"}
-                        </span>
-                      </td>
-                      <td className="px-5 py-4 whitespace-nowrap text-xs text-slate-600 font-medium">
-                        {formatDateBr(tomada.dataInicio)} até {formatDateBr(tomada.dataFim)}
-                      </td>
-                      <td className="px-5 py-4 whitespace-nowrap text-center">
-                        <span className={cn(
-                          "px-2 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider",
-                          isAberta ? "bg-emerald-100 text-emerald-700" : "bg-slate-100 text-slate-600"
-                        )}>
-                          {status}
-                        </span>
-                      </td>
-                      <td className="px-5 py-4 whitespace-nowrap text-center space-x-1.5">
-                        {canViewAnalise && (
-                          <button 
-                            className="p-2 text-slate-400 hover:text-emerald-600 transition-colors rounded-lg hover:bg-emerald-50"
-                            onClick={(e) => { e.stopPropagation(); setSelectedTomada(tomada); setActiveView("technical_analysis"); }}
-                            title="Análise Técnica das Contribuições"
-                          >
-                            <CheckCircle2 size={16} />
-                          </button>
-                        )}
-                        {canEditSubsidios && (
-                          <button 
-                            className="p-2 text-slate-400 hover:text-indigo-600 transition-colors rounded-lg hover:bg-slate-100"
-                            onClick={(e) => handleOpenEdit(tomada, e, "geral")}
-                            title="Editar Participação Social (Dados, Minuta e Anexos)"
-                          >
-                            <Edit3 size={16} />
-                          </button>
-                        )}
-                        {canEditSubsidios && (
-                          <button 
-                            className="p-2 text-slate-400 hover:text-blue-500 transition-colors rounded-lg hover:bg-blue-50"
-                            onClick={(e) => handleOpenDuplicate(tomada, e)}
-                            title="Duplicar Participação Social"
-                          >
-                            <Copy size={16} />
-                          </button>
-                        )}
-                        {canDeleteSubsidios && (
-                          <button 
-                            className="p-2 text-slate-400 hover:text-rose-500 transition-colors rounded-lg hover:bg-rose-50"
-                            onClick={(e) => handleOpenDeleteConfirm(tomada, e)}
-                            title="Excluir Participação Social"
-                          >
-                            <Trash2 size={16} />
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
+                            return (
+                              <tr key={tomada.id} className="hover:bg-slate-50/40 transition-colors cursor-pointer align-top" onClick={() => handleOpenPublicView(tomada)}>
+                                <td className="px-5 py-4 font-semibold text-slate-700">
+                                  <span className="text-sm font-bold text-slate-800">{tomada.numero}</span>
+                                </td>
+                                <td className="px-5 py-4 whitespace-nowrap">
+                                  <span className={cn(
+                                    "px-2 py-1 rounded-md text-[10px] uppercase font-bold tracking-wider border",
+                                    tomada.meioParticipacao === "Consulta Pública"
+                                      ? "bg-sky-50 text-sky-700 border-sky-200"
+                                      : "bg-indigo-50 text-indigo-700 border-indigo-200"
+                                  )}>
+                                    {tomada.meioParticipacao || "Tomada de Subsídios"}
+                                  </span>
+                                </td>
+                                <td className="px-5 py-4">
+                                  <div className="text-sm font-bold text-slate-800 mb-0.5">{tomada.title}</div>
+                                  <div className="text-xs text-slate-500 line-clamp-2">{tomada.objeto}</div>
+                                </td>
+                                <td className="px-5 py-4 whitespace-nowrap">
+                                  <span className={cn(
+                                    "px-2 py-1 rounded-md text-[10px] uppercase font-bold tracking-wider border",
+                                    tomada.tipoResolucao === "alteracao"
+                                      ? "bg-amber-50 text-amber-700 border-amber-200"
+                                      : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                  )}>
+                                    {tomada.tipoResolucao === "alteracao" ? "Alteração de Norma" : "Nova Norma"}
+                                  </span>
+                                </td>
+                                <td className="px-5 py-4 whitespace-nowrap text-xs text-slate-600 font-medium">
+                                  {formatDateBr(tomada.dataInicio)} até {formatDateBr(tomada.dataFim)}
+                                </td>
+                                <td className="px-5 py-4 whitespace-nowrap text-center">
+                                  <span className={cn(
+                                    "px-2 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider",
+                                    isAberta ? "bg-emerald-100 text-emerald-700" : "bg-slate-100 text-slate-600"
+                                  )}>
+                                    {status}
+                                  </span>
+                                </td>
+                                <td className="px-5 py-4 whitespace-nowrap text-center space-x-1.5">
+                                  {!canViewAnalise && !canEditSubsidios && !canDeleteSubsidios && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleOpenPublicView(tomada);
+                                      }}
+                                      className={cn(
+                                        "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer",
+                                        isAberta
+                                          ? "bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs"
+                                          : "bg-slate-100 hover:bg-slate-200 text-slate-700"
+                                      )}
+                                      title={isAberta ? "Acessar e Enviar Contribuições" : "Visualizar Participação Social"}
+                                    >
+                                      {isAberta ? <MessageSquare size={13} /> : <Eye size={13} />}
+                                      <span>{isAberta ? "Contribuir" : "Visualizar"}</span>
+                                    </button>
+                                  )}
+                                  {canViewAnalise && (
+                                    <button 
+                                      className="p-2 text-slate-400 hover:text-emerald-600 transition-colors rounded-lg hover:bg-emerald-50"
+                                      onClick={(e) => { e.stopPropagation(); setSelectedTomada(tomada); setActiveView("technical_analysis"); }}
+                                      title="Análise Técnica das Contribuições"
+                                    >
+                                      <CheckCircle2 size={16} />
+                                    </button>
+                                  )}
+                                  {canEditSubsidios && (
+                                    <button 
+                                      className="p-2 text-slate-400 hover:text-indigo-600 transition-colors rounded-lg hover:bg-slate-100"
+                                      onClick={(e) => handleOpenEdit(tomada, e, "geral")}
+                                      title="Editar Participação Social (Dados, Minuta e Anexos)"
+                                    >
+                                      <Edit3 size={16} />
+                                    </button>
+                                  )}
+                                  {canEditSubsidios && (
+                                    <button 
+                                      className="p-2 text-slate-400 hover:text-blue-500 transition-colors rounded-lg hover:bg-blue-50"
+                                      onClick={(e) => handleOpenDuplicate(tomada, e)}
+                                      title="Duplicar Participação Social"
+                                    >
+                                      <Copy size={16} />
+                                    </button>
+                                  )}
+                                  {canDeleteSubsidios && (
+                                    <button 
+                                      className="p-2 text-slate-400 hover:text-rose-500 transition-colors rounded-lg hover:bg-rose-50"
+                                      onClick={(e) => handleOpenDeleteConfirm(tomada, e)}
+                                      title="Excluir Participação Social"
+                                    >
+                                      <Trash2 size={16} />
+                                    </button>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                      </React.Fragment>
+                    );
+                  })
+                )}
               </tbody>
             </table>
           </div>

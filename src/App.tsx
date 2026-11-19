@@ -138,8 +138,150 @@ import { WaterBalanceCategoryModal, DEFAULT_WATER_BALANCE_CATEGORIES, getCategor
 import { PanelAccessBadge } from "./components/PanelAccessBadge";
 import { usePanelAccess, isPanelPublic, PUBLIC_DOMAIN, getPanelPublicUrl } from "./lib/panelAccess";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { NeonDatabaseConnectionTab } from "./components/NeonDatabaseConnectionTab";
 
 import { enrichTasksWithStageDates } from "./utils/stageDatesGenerator";
+
+type AppTabId =
+  | "home"
+  | "gerencial"
+  | "public_hub"
+  | "edit"
+  | "compare"
+  | "manage"
+  | "analyze"
+  | "templates"
+  | "planning"
+  | "users"
+  | "departments"
+  | "reg_cadastro"
+  | "reg_agenda"
+  | "reg_subsidios"
+  | "reg_subsidios_painel"
+  | "reg_painel"
+  | "reg_agenda_painel"
+  | "pub_cadastro"
+  | "pub_painel"
+  | "fisc_operational"
+  | "recurso_painel"
+  | "overview_panels"
+  | "neon_db";
+
+const POST_LOGIN_REDIRECT_STORAGE_KEY = "adasa_post_login_redirect_tab";
+
+const DEEP_LINK_TAB_ALIASES: Record<string, AppTabId> = {
+  home: "home",
+  gerencial: "gerencial",
+  public_hub: "public_hub",
+  overview_panels: "overview_panels",
+  planning: "planning",
+  manage: "manage",
+  analyze: "analyze",
+  compare: "compare",
+  templates: "templates",
+  users: "users",
+  departments: "departments",
+  reg_cadastro: "reg_cadastro",
+  reg_painel: "reg_painel",
+  reg_agenda: "reg_agenda",
+  reg_agenda_painel: "reg_agenda_painel",
+  reg_subsidios: "reg_subsidios",
+  "gerenciar-participacao-social": "reg_subsidios",
+  "gerenciar_participacao_social": "reg_subsidios",
+  "participacao-social": "reg_subsidios",
+  "participacao_social": "reg_subsidios",
+  reg_subsidios_painel: "reg_subsidios_painel",
+  pub_cadastro: "pub_cadastro",
+  pub_painel: "pub_painel",
+  fisc_operational: "fisc_operational",
+  recurso_painel: "recurso_painel",
+  neon_db: "neon_db",
+};
+
+const DEEP_LINK_TAB_LABELS: Partial<Record<AppTabId, string>> = {
+  reg_subsidios: "Gerenciar Participação Social",
+  reg_subsidios_painel: "Painel de Participação Social",
+  reg_cadastro: "Gerenciar Resoluções",
+  reg_painel: "Painel de Resoluções",
+  reg_agenda: "Agenda Regulatória",
+  reg_agenda_painel: "Painel da Agenda Regulatória",
+  planning: "Plano de Atividades",
+  pub_cadastro: "Gerenciar Publicações",
+  pub_painel: "Painel de Publicações",
+  fisc_operational: "Painel de Fiscalização",
+  recurso_painel: "Painel de Qualidade do Atendimento",
+  users: "Usuários e Permissões",
+  neon_db: "Conexão com Banco de Dados Neon",
+};
+
+function resolveDeepLinkTabFromLocation(): AppTabId | null {
+  if (typeof window === "undefined") return null;
+  const params = new URLSearchParams(window.location.search);
+  const rawParam =
+    params.get("redirect") ||
+    params.get("tab") ||
+    params.get("pagina") ||
+    params.get("page") ||
+    params.get("modulo") ||
+    params.get("module");
+  if (rawParam) {
+    const normalized = rawParam.trim().toLowerCase();
+    if (DEEP_LINK_TAB_ALIASES[normalized]) {
+      return DEEP_LINK_TAB_ALIASES[normalized];
+    }
+  }
+  const rawHash = window.location.hash.replace(/^#+/, "").trim();
+  if (rawHash && !rawHash.startsWith("public-") && !rawHash.startsWith("share-")) {
+    const hashLower = rawHash.toLowerCase();
+    if (DEEP_LINK_TAB_ALIASES[hashLower]) {
+      return DEEP_LINK_TAB_ALIASES[hashLower];
+    }
+    const hashParams = new URLSearchParams(rawHash);
+    const hashTarget =
+      hashParams.get("redirect") ||
+      hashParams.get("tab") ||
+      hashParams.get("pagina") ||
+      hashParams.get("page");
+    if (hashTarget && DEEP_LINK_TAB_ALIASES[hashTarget.trim().toLowerCase()]) {
+      return DEEP_LINK_TAB_ALIASES[hashTarget.trim().toLowerCase()];
+    }
+  }
+  const cleanPath = window.location.pathname.replace(/^\/+|\/+$/g, "").toLowerCase();
+  if (cleanPath && DEEP_LINK_TAB_ALIASES[cleanPath]) {
+    return DEEP_LINK_TAB_ALIASES[cleanPath];
+  }
+  return null;
+}
+
+function getStoredPostLoginRedirectTab(): AppTabId | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const stored =
+      sessionStorage.getItem(POST_LOGIN_REDIRECT_STORAGE_KEY) ||
+      localStorage.getItem(POST_LOGIN_REDIRECT_STORAGE_KEY);
+    if (stored && DEEP_LINK_TAB_ALIASES[stored.trim().toLowerCase()]) {
+      return DEEP_LINK_TAB_ALIASES[stored.trim().toLowerCase()];
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
+function persistPostLoginRedirectTab(tab: AppTabId | null) {
+  if (typeof window === "undefined") return;
+  try {
+    if (tab) {
+      sessionStorage.setItem(POST_LOGIN_REDIRECT_STORAGE_KEY, tab);
+      localStorage.setItem(POST_LOGIN_REDIRECT_STORAGE_KEY, tab);
+    } else {
+      sessionStorage.removeItem(POST_LOGIN_REDIRECT_STORAGE_KEY);
+      localStorage.removeItem(POST_LOGIN_REDIRECT_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 
 const formatSaldoValue = (val: number, type: 'percent' | 'hab' | 'ls', showSuffix = true) => {
   if (val == null || Number.isNaN(val)) return <span style={{ color: '#94a3b8' }}>-</span>;
@@ -668,6 +810,15 @@ export default function App() {
             setTimeout(checkDb, 2000);
           }
         });
+
+      fetch("/api/neon-config")
+        .then(res => (res.ok ? res.json() : null))
+        .then(data => {
+          if (data && data.success && isMounted) {
+            setNeonActiveEnv(data.activeEnv === "dev" ? "dev" : "prod");
+          }
+        })
+        .catch(() => {});
     };
 
     checkDb();
@@ -792,9 +943,82 @@ export default function App() {
     if (prevTab === 'planning') setActivePlanningSubTab("dashboard");
   }, [presentationIndex, presentationConfig.panels]);
 
-  const [activeTab, setActiveTab] = useState<"home" | "gerencial" | "public_hub" | "edit" | "compare" | "manage" | "analyze" | "templates" | "planning" | "users" | "departments" | "reg_cadastro" | "reg_agenda" | "reg_subsidios" | "reg_subsidios_painel" | "reg_painel" | "reg_agenda_painel" | "pub_cadastro" | "pub_painel" | "fisc_operational" | "recurso_painel" | "overview_panels">(
-    "home",
-  );
+  const [pendingRedirectTab, setPendingRedirectTab] = useState<AppTabId | null>(() => {
+    const fromUrl = resolveDeepLinkTabFromLocation();
+    if (fromUrl) {
+      persistPostLoginRedirectTab(fromUrl);
+      return fromUrl;
+    }
+    return getStoredPostLoginRedirectTab();
+  });
+
+  const [activeTab, setActiveTab] = useState<AppTabId>(() => {
+    return resolveDeepLinkTabFromLocation() || getStoredPostLoginRedirectTab() || "home";
+  });
+  const [neonActiveEnv, setNeonActiveEnv] = useState<"dev" | "prod">("prod");
+
+  useEffect(() => {
+    const syncDeepLink = () => {
+      const target = resolveDeepLinkTabFromLocation();
+      if (target) {
+        persistPostLoginRedirectTab(target);
+        setPendingRedirectTab(target);
+        if (currentUser && isSessionVerified) {
+          setActiveTab(target);
+        }
+      }
+    };
+    window.addEventListener("popstate", syncDeepLink);
+    window.addEventListener("hashchange", syncDeepLink);
+    return () => {
+      window.removeEventListener("popstate", syncDeepLink);
+      window.removeEventListener("hashchange", syncDeepLink);
+    };
+  }, [currentUser, isSessionVerified]);
+
+  useEffect(() => {
+    if (!currentUser || !isSessionVerified) return;
+
+    const isParticipantUser =
+      currentUser.roleId === "role_1795107377511" ||
+      currentUser.roleId === "participante" ||
+      String((currentUser as any).roleName || "").trim().toLowerCase() === "participante";
+
+    const targetTab =
+      pendingRedirectTab ||
+      resolveDeepLinkTabFromLocation() ||
+      getStoredPostLoginRedirectTab() ||
+      (isParticipantUser ? "reg_subsidios" : null);
+
+    if (!targetTab) return;
+
+    setActiveTab(targetTab);
+    if (
+      targetTab === "reg_subsidios" ||
+      targetTab === "reg_subsidios_painel" ||
+      targetTab === "reg_cadastro" ||
+      targetTab === "reg_painel" ||
+      targetTab === "reg_agenda" ||
+      targetTab === "reg_agenda_painel"
+    ) {
+      setExpandedSidebarSections((prev) => ({ ...prev, regulation: true }));
+    } else if (targetTab === "pub_cadastro" || targetTab === "pub_painel") {
+      setExpandedSidebarSections((prev) => ({ ...prev, publications: true }));
+    } else if (targetTab === "users" || targetTab === "departments") {
+      setExpandedSidebarSections((prev) => ({ ...prev, userManagement: true }));
+    } else if (
+      targetTab === "manage" ||
+      targetTab === "analyze" ||
+      targetTab === "compare" ||
+      targetTab === "templates" ||
+      targetTab === "fisc_operational" ||
+      targetTab === "recurso_painel"
+    ) {
+      setExpandedSidebarSections((prev) => ({ ...prev, fiscalization: true }));
+    }
+    persistPostLoginRedirectTab(null);
+    setPendingRedirectTab(null);
+  }, [currentUser?.id, isSessionVerified, pendingRedirectTab]);
   const [editingTaskIdFromPainel, setEditingTaskIdFromPainel] = useState<number | { id: number; tab?: string } | null>(null);
   const [activePlanningSubTab, setActivePlanningSubTab] = useState<"tasks" | "dashboard" | "plans" | "areas" | "categories" | "responsibles" | "import" | "models" | "radar">("dashboard");
   const [isMyTasksSelected, setIsMyTasksSelected] = useState(false);
@@ -864,6 +1088,15 @@ export default function App() {
         publications: false,
         userManagement: false,
       });
+    } else if (
+      activeTab === "reg_subsidios" ||
+      activeTab === "reg_subsidios_painel" ||
+      activeTab === "reg_cadastro" ||
+      activeTab === "reg_painel" ||
+      activeTab === "reg_agenda" ||
+      activeTab === "reg_agenda_painel"
+    ) {
+      setExpandedSidebarSections((prev) => ({ ...prev, regulation: true }));
     }
   }, [activeTab]);
 
@@ -1582,6 +1815,14 @@ export default function App() {
   const handleTabChange = (newTab: typeof activeTab) => {
     setActiveTab(newTab);
     setIsMobileMenuOpen(false);
+    if (typeof window !== "undefined") {
+      const currentTarget = resolveDeepLinkTabFromLocation();
+      if (currentTarget && currentTarget !== newTab) {
+        persistPostLoginRedirectTab(null);
+        setPendingRedirectTab(null);
+        window.history.replaceState({}, "", "/");
+      }
+    }
     if (newTab === "home") {
       setExpandedSidebarSections({
         planning: true,
@@ -4012,7 +4253,36 @@ const renderSupplyTable = () => {
   // Redirect anonymous users to Login page unless they are using a shared public route or presentation mode
   const isTvMode = typeof window !== 'undefined' && window.location.search.includes('modo=tv');
   if (!currentUser && !isPublicMode && !isTvMode) {
-    return <LoginPage />;
+    const activeRedirectTarget =
+      pendingRedirectTab || resolveDeepLinkTabFromLocation() || getStoredPostLoginRedirectTab();
+    return (
+      <LoginPage
+        redirectLabel={
+          activeRedirectTarget ? DEEP_LINK_TAB_LABELS[activeRedirectTarget] || null : null
+        }
+        onAuthSuccess={() => {
+          const target =
+            pendingRedirectTab ||
+            resolveDeepLinkTabFromLocation() ||
+            getStoredPostLoginRedirectTab();
+          if (target) {
+            setActiveTab(target);
+            if (
+              target === "reg_subsidios" ||
+              target === "reg_subsidios_painel" ||
+              target === "reg_cadastro" ||
+              target === "reg_painel" ||
+              target === "reg_agenda" ||
+              target === "reg_agenda_painel"
+            ) {
+              setExpandedSidebarSections((prev) => ({ ...prev, regulation: true }));
+            }
+            persistPostLoginRedirectTab(null);
+            setPendingRedirectTab(null);
+          }
+        }}
+      />
+    );
   }
 
   // Render a clean, standalone, responsive Portal view when public access is active
@@ -5365,10 +5635,66 @@ const renderSupplyTable = () => {
               )}
 
 
-              <div className="border-t border-white/10 pt-4 mt-4 shrink-0">
+              <div className="border-t border-white/10 pt-4 mt-4 shrink-0 space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleTabChange("neon_db");
+                    setIsMobileMenuOpen(false);
+                  }}
+                  className={cn(
+                    "w-full rounded-2xl px-4 py-2.5 flex items-center justify-between border transition-all cursor-pointer shadow-xs",
+                    neonActiveEnv === "prod"
+                      ? "bg-emerald-50 hover:bg-emerald-100/95 border-emerald-200 text-emerald-950"
+                      : "bg-amber-50 hover:bg-amber-100/95 border-amber-200 text-amber-950",
+                    activeTab === "neon_db" && "ring-2 ring-white/80"
+                  )}
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span
+                      className={cn(
+                        "w-3 h-3 rounded-full shrink-0",
+                        neonActiveEnv === "prod"
+                          ? "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.55)]"
+                          : "bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.55)]"
+                      )}
+                    />
+                    <div className="flex flex-col items-start leading-tight truncate">
+                      <span
+                        className={cn(
+                          "text-[10px] font-extrabold uppercase tracking-wider",
+                          neonActiveEnv === "prod" ? "text-emerald-700/85" : "text-amber-700/85"
+                        )}
+                      >
+                        AMBIENTE EM USO
+                      </span>
+                      <span
+                        className={cn(
+                          "text-xs font-black uppercase tracking-wide mt-0.5",
+                          neonActiveEnv === "prod" ? "text-emerald-950" : "text-amber-950"
+                        )}
+                      >
+                        {neonActiveEnv === "prod" ? "PRODUÇÃO" : "DESENVOLVIMENTO"}
+                      </span>
+                    </div>
+                  </div>
+                  <Database
+                    size={16}
+                    className={cn(
+                      "shrink-0",
+                      neonActiveEnv === "prod" ? "text-emerald-700" : "text-amber-700"
+                    )}
+                  />
+                </button>
+
                 <button
                   onClick={() => {
                     setIsMobileMenuOpen(false);
+                    const urlTarget = resolveDeepLinkTabFromLocation();
+                    if (urlTarget) {
+                      persistPostLoginRedirectTab(urlTarget);
+                      setPendingRedirectTab(urlTarget);
+                    }
                     logout();
                   }}
                   className="w-full px-5 py-3 rounded-2xl flex items-center gap-4 transition-all text-sm font-bold text-rose-400 hover:text-rose-300 hover:bg-rose-500/10"
@@ -6350,8 +6676,8 @@ const renderSupplyTable = () => {
           )}
         </nav>
 
-        {/* User Quick Action at bottom of sidebar */}
-        <div className="pt-3 mt-auto border-t border-white/10 w-full">
+        {/* User Quick Action & Environment Switcher at bottom of sidebar */}
+        <div className="pt-3 mt-auto border-t border-white/10 w-full space-y-2">
           <button
             onClick={() => setIsChangePasswordModalOpen(true)}
             title={isSidebarCollapsed ? "Alterar Senha" : undefined}
@@ -6362,6 +6688,77 @@ const renderSupplyTable = () => {
           >
             <Key size={16} className="text-white/60 shrink-0" />
             {!isSidebarCollapsed && <span className="hidden md:inline">Alterar Senha</span>}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleTabChange("neon_db")}
+            title={
+              isSidebarCollapsed
+                ? `Ambiente em Uso: ${neonActiveEnv === "prod" ? "Produção" : "Desenvolvimento"} (Conexão Neon)`
+                : "Configurar Conexão com Banco de Dados Neon (Desenvolvimento & Produção)"
+            }
+            className={cn(
+              "w-full rounded-2xl flex items-center justify-between border transition-all cursor-pointer shadow-xs",
+              isSidebarCollapsed ? "p-2.5 justify-center" : "px-4 py-2.5",
+              neonActiveEnv === "prod"
+                ? "bg-emerald-50 hover:bg-emerald-100/95 border-emerald-200 text-emerald-950"
+                : "bg-amber-50 hover:bg-amber-100/95 border-amber-200 text-amber-950",
+              activeTab === "neon_db" && "ring-2 ring-white/80"
+            )}
+          >
+            {isSidebarCollapsed ? (
+              <div className="relative flex items-center justify-center">
+                <Database
+                  size={16}
+                  className={neonActiveEnv === "prod" ? "text-emerald-700" : "text-amber-700"}
+                />
+                <span
+                  className={cn(
+                    "absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full border border-white",
+                    neonActiveEnv === "prod" ? "bg-emerald-500" : "bg-amber-500"
+                  )}
+                />
+              </div>
+            ) : (
+              <>
+                <div className="flex items-center gap-3 min-w-0">
+                  <span
+                    className={cn(
+                      "w-3 h-3 rounded-full shrink-0",
+                      neonActiveEnv === "prod"
+                        ? "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.55)]"
+                        : "bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.55)]"
+                    )}
+                  />
+                  <div className="flex flex-col items-start leading-tight truncate">
+                    <span
+                      className={cn(
+                        "text-[10px] font-extrabold uppercase tracking-wider",
+                        neonActiveEnv === "prod" ? "text-emerald-700/85" : "text-amber-700/85"
+                      )}
+                    >
+                      AMBIENTE EM USO
+                    </span>
+                    <span
+                      className={cn(
+                        "text-xs font-black uppercase tracking-wide mt-0.5",
+                        neonActiveEnv === "prod" ? "text-emerald-950" : "text-amber-950"
+                      )}
+                    >
+                      {neonActiveEnv === "prod" ? "PRODUÇÃO" : "DESENVOLVIMENTO"}
+                    </span>
+                  </div>
+                </div>
+                <Database
+                  size={16}
+                  className={cn(
+                    "shrink-0",
+                    neonActiveEnv === "prod" ? "text-emerald-700" : "text-amber-700"
+                  )}
+                />
+              </>
+            )}
           </button>
         </div>
       </aside>
@@ -6388,6 +6785,8 @@ const renderSupplyTable = () => {
                   ? "Arquivos Modelo"
                   : activeTab === "users" || activeTab === "departments"
                   ? "Usuários e Permissões"
+                  : activeTab === "neon_db"
+                  ? "Conexão com Banco de Dados Neon"
                   : activeTab === "planning"
                   ? (activePlanningSubTab === "dashboard" ? "Painel de Atividades" :
                      activePlanningSubTab === "tasks" ? (isMyTasksSelected ? "Minhas Atividades" : "Gerenciar Atividades") : 
@@ -6451,6 +6850,8 @@ const renderSupplyTable = () => {
                           ? "Gerencie e baixe os arquivos modelo para importação no sistema."
                           : activeTab === "users" || activeTab === "departments"
                             ? "Gerencie as contas de usuários, papéis de acesso (RBAC) e departamentos do sistema."
+                          : activeTab === "neon_db"
+                            ? "Gerencie e alterne em tempo real a conexão PostgreSQL do aplicativo entre os ambientes de Desenvolvimento e Produção no Neon."
                           : activeTab === "planning"
                             ? (isMyTasksSelected ? "Gerencie e acompanhe as atividades atribuídas diretamente ao seu usuário." : "Gerencie o cronograma consolidado, planos, áreas e status de execução.")
                             : activeTab === "reg_cadastro" ? "Gestão do acervo de normas, atos legais e resoluções aplicados à regulação do saneamento básico e recursos hídricos." : activeTab === "reg_agenda" ? "Cadastro e acompanhamento de metas, temas e ações da agenda regulatória." : activeTab === "reg_subsidios" ? "Módulo de participação social e recebimento de contribuições para normas e resoluções." : activeTab === "reg_subsidios_painel" ? "Acompanhamento gerencial das ações de participação social, consultas públicas e tomadas de subsídios." : activeTab === "reg_painel" ? "Estoque Regulatório da Superintendência de Abastecimento de Água e Esgoto" : activeTab === "reg_agenda_painel" ? "Acompanhamento estratégico, metas, indicadores gráficos e percentual de entregas dos itens da Agenda Regulatória." : activeTab === "pub_cadastro" ? "Gestão do acervo bibliográfico, relatórios anuais de atividades, boletins informativos e artigos de pesquisa científica." : activeTab === "pub_painel" ? "Painel analítico gráfico de publicações, volumes históricos, distribuição de documentos e filtro do acervo próximo." : activeTab === "fisc_operational" ? "Painel estratégico de monitoramento das ações de fiscalização, constatações, não conformidades e termos emitidos." : activeTab === "recurso_painel" ? "Painel estratégico de acompanhamento de demandas de ouvidoria, prazos, andamento e penalidades aplicadas." : "Gerencie os balanços hídricos e cadastre novas informações."}
@@ -6565,6 +6966,11 @@ const renderSupplyTable = () => {
                         <button
                           onClick={() => {
                             setUserMenuOpen(false);
+                            const urlTarget = resolveDeepLinkTabFromLocation();
+                            if (urlTarget) {
+                              persistPostLoginRedirectTab(urlTarget);
+                              setPendingRedirectTab(urlTarget);
+                            }
                             logout();
                           }}
                           className="w-full flex items-center gap-2.5 px-3 py-2 text-rose-600 hover:bg-rose-50 rounded-xl text-xs font-bold transition-colors text-left"
@@ -6602,6 +7008,7 @@ const renderSupplyTable = () => {
             activeTab === "compare" ? "Comparar Balanços" :
             activeTab === "manage" ? "Gerenciar Balanço Hídrico" :
             activeTab === "templates" ? "Arquivos Modelo" :
+            activeTab === "neon_db" ? "Conexão com Banco de Dados Neon" :
             activeTab === "users" || activeTab === "departments" ? "Usuários e Departamentos" : "Painel Geral"
           }
           resetKeys={[activeTab, activePlanningSubTab]}
@@ -10372,6 +10779,28 @@ const renderSupplyTable = () => {
               className="w-full"
             >
               <UserManagementModule initialTab={activeTab === "departments" ? "departments" : "users"} />
+            </motion.div>
+          ) : activeTab === "neon_db" ? (
+            <motion.div
+              key="neon_db"
+              initial={{ opacity: 0, scale: 0.98 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.98 }}
+              transition={{ duration: 0.3, ease: "easeOut" }}
+              className="w-full"
+            >
+              <NeonDatabaseConnectionTab
+                activeEnv={neonActiveEnv}
+                onEnvironmentChanged={(newEnv) => {
+                  const changed = newEnv !== neonActiveEnv;
+                  setNeonActiveEnv(newEnv);
+                  if (changed) {
+                    queryClient.invalidateQueries({ queryKey: ["cloudData"] });
+                    fetchCloudData(false);
+                  }
+                }}
+                showToast={showToast}
+              />
             </motion.div>
           ) : activeTab === "planning" ? (
             <motion.div

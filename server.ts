@@ -129,22 +129,88 @@ export function extractSeiProcessFromTitle(title: string): string | null {
   return null;
 }
 
+interface NeonDbConfig {
+  activeEnv: "dev" | "prod";
+  devUrl: string;
+  prodUrl: string;
+  updatedAt?: string;
+}
+
+const NEON_CONFIG_FILE = path.join(process.cwd(), ".neon-db-config.json");
+
+function loadNeonDbConfig(): NeonDbConfig {
+  const envDefaultUrl = process.env.DATABASE_URL || process.env.POSTGRES_URL || "";
+  const envProdUrl = process.env.DATABASE_URL_PROD || envDefaultUrl;
+  const envDevUrl = process.env.DATABASE_URL_DEV || envDefaultUrl;
+  const envActive = process.env.NEON_ACTIVE_ENV === "dev" ? "dev" : "prod";
+
+  try {
+    if (fs.existsSync(NEON_CONFIG_FILE)) {
+      const raw = fs.readFileSync(NEON_CONFIG_FILE, "utf8");
+      const parsed = JSON.parse(raw);
+      return {
+        activeEnv: parsed.activeEnv === "dev" ? "dev" : "prod",
+        devUrl: typeof parsed.devUrl === "string" && parsed.devUrl.trim() ? parsed.devUrl.trim() : envDevUrl,
+        prodUrl: typeof parsed.prodUrl === "string" && parsed.prodUrl.trim() ? parsed.prodUrl.trim() : envProdUrl,
+        updatedAt: parsed.updatedAt,
+      };
+    }
+  } catch (err) {
+    console.warn("Aviso ao ler .neon-db-config.json:", err);
+  }
+  return {
+    activeEnv: envActive,
+    devUrl: envDevUrl,
+    prodUrl: envProdUrl,
+  };
+}
+
+let neonDbConfig: NeonDbConfig = loadNeonDbConfig();
+
+function saveNeonDbConfig(config: NeonDbConfig) {
+  neonDbConfig = {
+    ...config,
+    updatedAt: new Date().toISOString(),
+  };
+  try {
+    fs.writeFileSync(NEON_CONFIG_FILE, JSON.stringify(neonDbConfig, null, 2), "utf8");
+  } catch (err) {
+    console.warn("Não foi possível gravar .neon-db-config.json em disco (mantendo em memória):", err);
+  }
+}
+
+function getActiveConnectionString(): string {
+  const activeUrl = neonDbConfig.activeEnv === "dev" ? neonDbConfig.devUrl : neonDbConfig.prodUrl;
+  return (activeUrl && activeUrl.trim()) || process.env.DATABASE_URL || process.env.POSTGRES_URL || "";
+}
+
+function parseNeonConnectionDetails(rawUrl: string): { normalizedUrl: string; host: string; database: string } {
+  const trimmed = rawUrl.trim();
+  const parsedConnection = new URL(trimmed);
+  parsedConnection.searchParams.delete("channel_binding");
+  const isLocalDatabase = ["localhost", "127.0.0.1", "::1"].includes(parsedConnection.hostname);
+  if (!isLocalDatabase && parsedConnection.searchParams.get("sslmode") !== "disable") {
+    parsedConnection.searchParams.set("sslmode", "verify-full");
+  }
+  const dbName = parsedConnection.pathname ? parsedConnection.pathname.replace(/^\//, "") : "neondb";
+  return {
+    normalizedUrl: parsedConnection.toString(),
+    host: parsedConnection.hostname,
+    database: dbName || "neondb",
+  };
+}
+
 function getDbPool(): Pool {
   if (!dbPool) {
-    const connectionString = process.env.DATABASE_URL || process.env.POSTGRES_URL;
+    const connectionString = getActiveConnectionString();
     if (!connectionString) {
       throw new Error("As variáveis de conexão (DATABASE_URL ou POSTGRES_URL) estão ausentes no ambiente.");
     }
-    const parsedConnection = new URL(connectionString);
-    parsedConnection.searchParams.delete("channel_binding");
-    const isLocalDatabase = ["localhost", "127.0.0.1", "::1"].includes(parsedConnection.hostname);
-    if (!isLocalDatabase && parsedConnection.searchParams.get("sslmode") !== "disable") {
-      parsedConnection.searchParams.set("sslmode", "verify-full");
-    }
+    const { normalizedUrl } = parseNeonConnectionDetails(connectionString);
     const configuredPoolMax = Number(process.env.DB_POOL_MAX);
 
     dbPool = new Pool({
-      connectionString: parsedConnection.toString(),
+      connectionString: normalizedUrl,
       max: Number.isInteger(configuredPoolMax) && configuredPoolMax > 0
         ? configuredPoolMax
         : process.env.VERCEL ? 1 : 10,
@@ -189,13 +255,15 @@ function setSessionCookie(req: express.Request, res: express.Response, token: st
 }
 
 function isPublicApiRequest(req: express.Request): boolean {
-  if (req.method === "POST" && req.path === "/auth/login") return true;
+  if (req.method === "POST" && (req.path === "/auth/login" || req.path === "/auth/register" || req.path === "/api/auth/login" || req.path === "/api/auth/register")) return true;
+  if (req.path === "/neon-config" || req.path === "/api/neon-config" || req.path === "/neon-config/test" || req.path === "/api/neon-config/test") return true;
   if (req.method !== "GET") return false;
   if (req.path === "/db-status" || req.path === "/api/db-status") return true;
 
   // All read-only consultation endpoints for dashboards, public links, and basic lookup
   const publicPaths = new Set([
     "/db-status",
+    "/neon-config",
     "/load-data",
     "/load-geojson",
     "/tasks",
@@ -231,6 +299,13 @@ function requiredModuleForPath(apiPath: string, method: string = "GET"): string[
   if (method === "GET") {
     if (apiPath.startsWith("/users")) return ["users"];
     return null;
+  }
+
+  if (apiPath.startsWith("/reg/contributions")) {
+    return ["reg_subsidios", "reg_subsidios_portal", "reg_subsidios_oral"];
+  }
+  if (apiPath.startsWith("/reg/participations") || apiPath.startsWith("/reg/tomadas")) {
+    return ["reg_subsidios", "reg_subsidios_portal"];
   }
 
   // Write operations (POST, PUT, PATCH, DELETE)
@@ -279,9 +354,18 @@ async function authenticateApiRequest(req: express.Request, res: express.Respons
     if (requiredModules && user.role_id !== "admin") {
       const action = req.method === "GET" ? "view" : req.method === "DELETE" ? "delete" : req.method === "POST" ? "create" : "edit";
       const permissions = Array.isArray(user.permissions) ? user.permissions : [];
-      const allowed = permissions.some((permission: any) => 
-        requiredModules.includes(permission.moduleId) && (permission.actions?.includes(action) || (action === "view" && permission.actions?.length > 0))
-      );
+      const isParticipantRole =
+        user.role_id === "role_1795107377511" ||
+        user.role_id === "participante" ||
+        String(user.role_name || "").trim().toLowerCase() === "participante";
+      const allowed =
+        permissions.some((permission: any) =>
+          requiredModules.includes(permission.moduleId) &&
+          (permission.actions?.includes(action) ||
+            (action === "view" && permission.actions?.length > 0) ||
+            (permission.moduleId === "reg_subsidios_portal" && permission.actions?.length > 0))
+        ) ||
+        (isParticipantRole && requiredModules.includes("reg_subsidios_portal"));
       if (!allowed && req.method !== "GET") {
         return res.status(403).json({ success: false, error: "Permissão insuficiente para esta operação." });
       }
@@ -872,6 +956,66 @@ async function runStartupMigration() {
             }
           }
         }
+
+        // Ensure Participante role has reg_subsidios (view) and reg_subsidios_portal (view, create, edit)
+        const partRoleRes = await client.query(
+          "SELECT id, permissions FROM au_roles WHERE LOWER(name) = 'participante' OR id = 'role_1795107377511' OR id = 'participante'"
+        );
+        if (partRoleRes.rows.length > 0) {
+          for (const pRow of partRoleRes.rows) {
+            let perms = typeof pRow.permissions === "string" ? JSON.parse(pRow.permissions) : (pRow.permissions || []);
+            if (!Array.isArray(perms)) perms = [];
+            let changed = false;
+            if (!perms.some((p: any) => p.moduleId === "reg_subsidios")) {
+              perms.push({ moduleId: "reg_subsidios", actions: ["view"] });
+              changed = true;
+            }
+            const portalIdx = perms.findIndex((p: any) => p.moduleId === "reg_subsidios_portal");
+            if (portalIdx === -1) {
+              perms.push({ moduleId: "reg_subsidios_portal", actions: ["view", "create", "edit"] });
+              changed = true;
+            } else {
+              const currentActions: string[] = Array.isArray(perms[portalIdx].actions) ? perms[portalIdx].actions : [];
+              const merged = Array.from(new Set([...currentActions, "view", "create", "edit"]));
+              if (merged.length !== currentActions.length) {
+                perms[portalIdx] = { ...perms[portalIdx], actions: merged };
+                changed = true;
+              }
+            }
+            if (changed) {
+              await client.query("UPDATE au_roles SET permissions = $1 WHERE id = $2", [JSON.stringify(perms), pRow.id]);
+            }
+          }
+        } else {
+          const defaultParticipantePerms = [
+            { moduleId: "planning_dashboard", actions: ["view"] },
+            { moduleId: "analyze", actions: ["view"] },
+            { moduleId: "reg_agenda_painel", actions: ["view"] },
+            { moduleId: "reg_subsidios", actions: ["view"] },
+            { moduleId: "reg_subsidios_painel", actions: ["view"] },
+            { moduleId: "reg_subsidios_portal", actions: ["view", "create", "edit"] },
+            { moduleId: "reg_subsidios_oral", actions: ["view"] },
+            { moduleId: "pub_painel", actions: ["view"] },
+            { moduleId: "recurso_painel", actions: ["view"] },
+            { moduleId: "fisc_operational", actions: ["view"] },
+            { moduleId: "dashboard", actions: ["view"] },
+            { moduleId: "public_hub", actions: ["view"] },
+          ];
+          await client.query(
+            "INSERT INTO au_roles (id, name, description, permissions) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING",
+            [
+              "role_1795107377511",
+              "Participante",
+              "Usuário que participa das tomadas de subsídios da SAE",
+              JSON.stringify(defaultParticipantePerms),
+            ]
+          );
+        }
+
+        // Ensure EXTERNA/EX department (id = 3) exists
+        await client.query(
+          "INSERT INTO au_departments (id, sigla, nome) VALUES (3, 'EXTERNA/EX', 'Áreas Externas a SAE') ON CONFLICT (id) DO NOTHING"
+        );
       } catch (e) {
         console.error("Erro ao inicializar papéis padrão na au_roles:", e);
       }
@@ -2091,6 +2235,264 @@ export async function startServer(isVercel = false) {
         error: isQuotaExceeded
           ? "A cota de uso do banco de dados na nuvem (PostgreSQL) foi excedida no provedor externo. É necessário atualizar o plano do banco ou aguardar a renovação da cota."
           : (error.message || "Falha na conexão com o banco de dados.")
+      });
+    }
+  });
+
+  // API to read current Neon Dev/Prod configuration and live connection status
+  app.get("/api/neon-config", async (_req, res) => {
+    const activeConnStr = getActiveConnectionString();
+    let host = "—";
+    let database = "neondb";
+    if (activeConnStr) {
+      try {
+        const parsed = parseNeonConnectionDetails(activeConnStr);
+        host = parsed.host;
+        database = parsed.database;
+      } catch {
+        // ignore URL parse error
+      }
+    }
+
+    let online = false;
+    let latencyMs: number | null = null;
+    let statusError: string | null = null;
+
+    if (activeConnStr) {
+      const startTime = Date.now();
+      try {
+        const pool = getDbPool();
+        await pool.query("SELECT 1");
+        latencyMs = Math.max(1, Date.now() - startTime);
+        online = true;
+      } catch (err: any) {
+        online = false;
+        statusError = err?.message || "Falha ao conectar no banco ativo.";
+      }
+    } else {
+      statusError = "String de conexão não configurada.";
+    }
+
+    res.json({
+      success: true,
+      activeEnv: neonDbConfig.activeEnv,
+      devUrl: neonDbConfig.devUrl,
+      prodUrl: neonDbConfig.prodUrl,
+      status: {
+        online,
+        latencyMs,
+        host,
+        database,
+        error: statusError,
+      },
+    });
+  });
+
+  // API to test a specific Neon PostgreSQL connection string without activating it
+  app.post("/api/neon-config/test", async (req, res) => {
+    const { connectionString, env } = req.body || {};
+    const rawTarget =
+      typeof connectionString === "string" && connectionString.trim()
+        ? connectionString.trim()
+        : env === "dev"
+        ? neonDbConfig.devUrl
+        : neonDbConfig.prodUrl;
+
+    if (!rawTarget) {
+      return res.status(400).json({
+        success: false,
+        error: "Informe uma string de conexão PostgreSQL válida para testar.",
+      });
+    }
+
+    let parsedDetails: { normalizedUrl: string; host: string; database: string };
+    try {
+      parsedDetails = parseNeonConnectionDetails(rawTarget);
+    } catch {
+      return res.status(400).json({
+        success: false,
+        error: "Formato de URL PostgreSQL inválido. Exemplo: postgresql://usuario:senha@host.neon.tech/neondb?sslmode=require",
+      });
+    }
+
+    const tempPool = new Pool({
+      connectionString: parsedDetails.normalizedUrl,
+      max: 1,
+      connectionTimeoutMillis: 8000,
+      idleTimeoutMillis: 5000,
+    });
+
+    const startTime = Date.now();
+    try {
+      const result = await tempPool.query("SELECT current_database() AS db, NOW() AS now");
+      const latencyMs = Math.max(1, Date.now() - startTime);
+      const dbName = result.rows[0]?.db || parsedDetails.database;
+      res.json({
+        success: true,
+        latencyMs,
+        host: parsedDetails.host,
+        database: dbName,
+        message: `Conexão bem-sucedida com ${parsedDetails.host} (${dbName}) em ${latencyMs} ms.`,
+      });
+    } catch (err: any) {
+      res.status(400).json({
+        success: false,
+        host: parsedDetails.host,
+        database: parsedDetails.database,
+        error: err?.message || "Não foi possível estabelecer conexão com o banco informado.",
+      });
+    } finally {
+      try {
+        await tempPool.end();
+      } catch {
+        // ignore pool end error
+      }
+    }
+  });
+
+  // API to save Dev/Prod strings and activate the selected Neon environment
+  app.post("/api/neon-config", async (req, res) => {
+    try {
+      const { activeEnv, devUrl, prodUrl } = req.body || {};
+      const nextEnv: "dev" | "prod" = activeEnv === "dev" ? "dev" : "prod";
+      const nextDevUrl = typeof devUrl === "string" ? devUrl.trim() : neonDbConfig.devUrl;
+      const nextProdUrl = typeof prodUrl === "string" ? prodUrl.trim() : neonDbConfig.prodUrl;
+      const targetUrl = nextEnv === "dev" ? nextDevUrl : nextProdUrl;
+
+      if (!targetUrl) {
+        return res.status(400).json({
+          success: false,
+          error: `A string de conexão do ambiente de ${nextEnv === "prod" ? "Produção" : "Desenvolvimento"} não pode estar vazia.`,
+        });
+      }
+
+      let parsedTarget: { normalizedUrl: string; host: string; database: string };
+      try {
+        parsedTarget = parseNeonConnectionDetails(targetUrl);
+      } catch {
+        return res.status(400).json({
+          success: false,
+          error: "A string de conexão selecionada possui um formato de URL inválido.",
+        });
+      }
+
+      // Test the target connection before switching the active application pool
+      const verifyPool = new Pool({
+        connectionString: parsedTarget.normalizedUrl,
+        max: 1,
+        connectionTimeoutMillis: 10000,
+        idleTimeoutMillis: 5000,
+      });
+
+      const startTime = Date.now();
+      let latencyMs = 1;
+      try {
+        await verifyPool.query("SELECT 1");
+        latencyMs = Math.max(1, Date.now() - startTime);
+      } catch (err: any) {
+        await verifyPool.end().catch(() => {});
+        return res.status(400).json({
+          success: false,
+          error: `Falha ao conectar no ambiente de ${nextEnv === "prod" ? "Produção" : "Desenvolvimento"}: ${err?.message || "Erro de conexão"}`,
+        });
+      } finally {
+        await verifyPool.end().catch(() => {});
+      }
+
+      // Capture current user & session from existing pool if logged in, so session carries over seamlessly
+      let activeSessionCarryOver: {
+        user: any;
+        session: any;
+      } | null = null;
+
+      const sessionToken = readCookie(req, SESSION_COOKIE);
+      if (sessionToken && dbPool) {
+        try {
+          const tokenHash = hashSessionToken(sessionToken);
+          const sRes = await dbPool.query(
+            `SELECT s.user_id, s.token_hash, s.expires_at,
+                    u.name, u.email, u.password_hash, u.role_id, u.department_id, u.status
+             FROM au_sessions s
+             JOIN au_users u ON u.id = s.user_id
+             WHERE s.token_hash = $1 AND s.expires_at > NOW()`,
+            [tokenHash]
+          );
+          if (sRes.rows.length > 0) {
+            activeSessionCarryOver = {
+              user: sRes.rows[0],
+              session: {
+                token_hash: sRes.rows[0].token_hash,
+                expires_at: sRes.rows[0].expires_at,
+              },
+            };
+          }
+        } catch {
+          // ignore if previous pool wasn't reachable
+        }
+      }
+
+      // Save configuration and replace active pool
+      saveNeonDbConfig({
+        activeEnv: nextEnv,
+        devUrl: nextDevUrl,
+        prodUrl: nextProdUrl,
+      });
+      process.env.DATABASE_URL = targetUrl;
+
+      const previousPool = dbPool;
+      dbPool = null;
+      if (previousPool) {
+        previousPool.end().catch(() => {});
+      }
+
+      // Initialize the new pool and ensure schema migrations on the target database
+      const newPool = getDbPool();
+      await runStartupMigration();
+
+      // Ensure the user's current session remains valid on the newly activated database
+      if (activeSessionCarryOver) {
+        try {
+          const { user, session } = activeSessionCarryOver;
+          const uRes = await newPool.query(
+            `INSERT INTO au_users (name, email, password_hash, role_id, status)
+             VALUES ($1, $2, $3, $4, $5)
+             ON CONFLICT (email) DO UPDATE SET status = 'active'
+             RETURNING id`,
+            [user.name, user.email, user.password_hash, user.role_id || "admin", user.status || "active"]
+          );
+          if (uRes.rows.length > 0) {
+            const targetUserId = uRes.rows[0].id;
+            await newPool.query(
+              `INSERT INTO au_sessions (user_id, token_hash, expires_at)
+               VALUES ($1, $2, $3)
+               ON CONFLICT (token_hash) DO UPDATE SET expires_at = EXCLUDED.expires_at`,
+              [targetUserId, session.token_hash, session.expires_at]
+            );
+          }
+        } catch (carryErr) {
+          console.warn("Aviso ao sincronizar sessão ativa para o novo banco:", carryErr);
+        }
+      }
+
+      res.json({
+        success: true,
+        activeEnv: neonDbConfig.activeEnv,
+        devUrl: neonDbConfig.devUrl,
+        prodUrl: neonDbConfig.prodUrl,
+        status: {
+          online: true,
+          latencyMs,
+          host: parsedTarget.host,
+          database: parsedTarget.database,
+          error: null,
+        },
+        message: `Ambiente de ${nextEnv === "prod" ? "Produção" : "Desenvolvimento"} ativado com sucesso!`,
+      });
+    } catch (err: any) {
+      console.error("Erro ao salvar configuração do Neon:", err);
+      res.status(500).json({
+        success: false,
+        error: err?.message || "Erro interno ao alternar conexão do banco de dados.",
       });
     }
   });
@@ -4075,6 +4477,172 @@ export async function startServer(isVercel = false) {
       }
       console.error("Erro ao fazer login:", error);
       res.status(500).json({ success: false, error: "Não foi possível concluir a autenticação." });
+    }
+  });
+
+  app.post("/api/auth/register", async (req, res) => {
+    try {
+      const { name, email, password } = req.body;
+      const cleanName = String(name || "").trim();
+      const cleanEmail = String(email || "").trim().toLowerCase();
+      const cleanPassword = String(password || "").trim();
+
+      if (!cleanName || !cleanEmail || !cleanPassword) {
+        return res.status(400).json({
+          success: false,
+          error: "Nome completo, e-mail e senha são obrigatórios para o cadastro.",
+        });
+      }
+
+      const pool = getDbPool();
+
+      // 1. Check if e-mail already exists
+      const existingUser = await pool.query(
+        "SELECT id FROM au_users WHERE LOWER(email) = LOWER($1) LIMIT 1",
+        [cleanEmail]
+      );
+      if (existingUser.rows.length > 0) {
+        return res.status(409).json({
+          success: false,
+          error: "Este e-mail já está cadastrado no sistema. Utilize a aba Entrar para acessar sua conta.",
+        });
+      }
+
+      // 2. Resolve Participante role
+      let participantRoleId = "role_1795107377511";
+      let participantRoleName = "Participante";
+      let participantPermissions: any[] = [
+        { moduleId: "planning_dashboard", actions: ["view"] },
+        { moduleId: "analyze", actions: ["view"] },
+        { moduleId: "reg_agenda_painel", actions: ["view"] },
+        { moduleId: "reg_subsidios", actions: ["view"] },
+        { moduleId: "reg_subsidios_painel", actions: ["view"] },
+        { moduleId: "reg_subsidios_portal", actions: ["view", "create", "edit"] },
+        { moduleId: "reg_subsidios_oral", actions: ["view"] },
+        { moduleId: "pub_painel", actions: ["view"] },
+        { moduleId: "recurso_painel", actions: ["view"] },
+        { moduleId: "fisc_operational", actions: ["view"] },
+        { moduleId: "dashboard", actions: ["view"] },
+        { moduleId: "public_hub", actions: ["view"] },
+      ];
+
+      const roleQuery = await pool.query(
+        `SELECT id, name, COALESCE(permissions, '[]'::jsonb) AS permissions
+         FROM au_roles
+         WHERE LOWER(name) = 'participante' OR id = 'role_1795107377511' OR id = 'participante'
+         ORDER BY CASE WHEN id = 'role_1795107377511' THEN 1 WHEN LOWER(name) = 'participante' THEN 2 ELSE 3 END
+         LIMIT 1`
+      );
+
+      if (roleQuery.rows.length > 0) {
+        const roleRow = roleQuery.rows[0];
+        participantRoleId = roleRow.id;
+        participantRoleName = roleRow.name || "Participante";
+        const rawPerms = typeof roleRow.permissions === "string" ? JSON.parse(roleRow.permissions) : roleRow.permissions;
+        if (Array.isArray(rawPerms) && rawPerms.length > 0) {
+          participantPermissions = [...rawPerms];
+          if (!participantPermissions.some((p: any) => p.moduleId === "reg_subsidios")) {
+            participantPermissions.push({ moduleId: "reg_subsidios", actions: ["view"] });
+          }
+          const portalIdx = participantPermissions.findIndex((p: any) => p.moduleId === "reg_subsidios_portal");
+          if (portalIdx === -1) {
+            participantPermissions.push({ moduleId: "reg_subsidios_portal", actions: ["view", "create", "edit"] });
+          } else {
+            const currentActions = Array.isArray(participantPermissions[portalIdx].actions)
+              ? participantPermissions[portalIdx].actions
+              : [];
+            participantPermissions[portalIdx] = {
+              ...participantPermissions[portalIdx],
+              actions: Array.from(new Set([...currentActions, "view", "create", "edit"])),
+            };
+          }
+        }
+      } else {
+        await pool.query(
+          "INSERT INTO au_roles (id, name, description, permissions) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING",
+          [
+            participantRoleId,
+            participantRoleName,
+            "Usuário que participa das tomadas de subsídios da SAE",
+            JSON.stringify(participantPermissions),
+          ]
+        );
+      }
+
+      // 3. Ensure department EXTERNA/EX (id = 3) exists and resolve it
+      let deptObj = { id: 3, sigla: "EXTERNA/EX", nome: "Áreas Externas a SAE" };
+      const deptQuery = await pool.query(
+        "SELECT id, sigla, nome FROM au_departments WHERE id = 3 OR UPPER(sigla) = 'EXTERNA/EX' ORDER BY CASE WHEN id = 3 THEN 1 ELSE 2 END LIMIT 1"
+      );
+      if (deptQuery.rows.length > 0) {
+        deptObj = {
+          id: Number(deptQuery.rows[0].id),
+          sigla: deptQuery.rows[0].sigla,
+          nome: deptQuery.rows[0].nome,
+        };
+      } else {
+        const insDept = await pool.query(
+          "INSERT INTO au_departments (id, sigla, nome) VALUES (3, 'EXTERNA/EX', 'Áreas Externas a SAE') ON CONFLICT (id) DO NOTHING RETURNING id, sigla, nome"
+        );
+        if (insDept.rows.length > 0) {
+          deptObj = {
+            id: Number(insDept.rows[0].id),
+            sigla: insDept.rows[0].sigla,
+            nome: insDept.rows[0].nome,
+          };
+        }
+      }
+
+      // 4. Create the new user with role Participante and department EXTERNA/EX (id = 3)
+      const hashedPwd = await hashPassword(cleanPassword);
+      const insertResult = await pool.query(
+        `INSERT INTO au_users (name, email, password, role_id, status, department_id)
+         VALUES ($1, $2, $3, $4, 'active', $5)
+         RETURNING id, name, email, role_id, status, department_id`,
+        [cleanName, cleanEmail, hashedPwd, participantRoleId, deptObj.id]
+      );
+      const createdUser = insertResult.rows[0];
+
+      // Link any matching responsible record if present
+      try {
+        await pool.query(
+          "UPDATE pl_responsibles SET user_id = $1 WHERE LOWER(email) = LOWER($2) AND user_id IS NULL",
+          [createdUser.id, cleanEmail]
+        );
+      } catch {
+        // ignore if pl_responsibles doesn't match
+      }
+
+      // 5. Create session token and set cookie to auto-login immediately
+      const sessionToken = randomBytes(32).toString("base64url");
+      const expiresAt = new Date(Date.now() + SESSION_DURATION_MS);
+      await pool.query("DELETE FROM au_sessions WHERE expires_at <= NOW()");
+      await pool.query(
+        "INSERT INTO au_sessions (token_hash, user_id, expires_at) VALUES ($1, $2, $3)",
+        [hashSessionToken(sessionToken), createdUser.id, expiresAt]
+      );
+      setSessionCookie(req, res, sessionToken, SESSION_DURATION_MS);
+
+      res.json({
+        success: true,
+        user: {
+          id: createdUser.id.toString(),
+          name: createdUser.name,
+          email: createdUser.email,
+          roleId: createdUser.role_id,
+          roleName: participantRoleName,
+          status: createdUser.status,
+          permissions: participantPermissions,
+          departmentId: deptObj.id,
+          department: deptObj,
+        },
+      });
+    } catch (error: any) {
+      console.error("Erro ao realizar auto-cadastro de participante:", error);
+      res.status(500).json({
+        success: false,
+        error: error?.message || "Não foi possível concluir o cadastro.",
+      });
     }
   });
 

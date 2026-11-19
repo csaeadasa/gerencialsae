@@ -146,6 +146,7 @@ interface AuthContextType {
   roles: UserRole[];
   departments: Department[];
   loginWithCredentials: (email: string, password: string) => Promise<{ success: boolean; error?: string }>;
+  registerParticipant: (data: { name: string; email: string; password: string }) => Promise<{ success: boolean; error?: string }>;
   logout: () => void;
   checkPermission: (moduleId: ModuleId, action: ActionType) => boolean;
   hasRole: (roleId: string) => boolean;
@@ -286,6 +287,37 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
   };
 
+  const registerParticipant = async (payload: { name: string; email: string; password: string }): Promise<{ success: boolean; error?: string }> => {
+    try {
+      const response = await fetch("/api/auth/register", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: payload.name.trim(),
+          email: payload.email.trim(),
+          password: payload.password,
+        }),
+      });
+      const contentType = response.headers.get("content-type");
+      if (contentType && contentType.includes("application/json")) {
+        const data = await response.json();
+        if (data.success && data.user) {
+          setCurrentUser(data.user);
+          localStorage.setItem("adasa-sgi-user", JSON.stringify(data.user));
+          setIsSessionVerified(true);
+          await Promise.all([fetchRoles(), fetchDepartments(), fetchUsers()]);
+          return { success: true };
+        }
+        return { success: false, error: data.error || "Não foi possível realizar o cadastro." };
+      }
+      return { success: false, error: "Serviço de cadastro temporariamente indisponível. Tente novamente." };
+    } catch (err: any) {
+      console.error("Registration error:", err);
+      return { success: false, error: "Serviço de cadastro indisponível." };
+    }
+  };
+
   const logout = () => {
     void fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" }).catch(() => undefined);
     setCurrentUser(null);
@@ -344,21 +376,44 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       }
     }
 
-    // Fallback de visualização mútua para módulos integrados/painéis
+    // Fallback de visualização mútua para módulos integrados/painéis e papel Participante
+    const permList = Array.isArray(userPerms) && userPerms.length > 0 
+      ? userPerms 
+      : (role?.permissions || []);
+
+    const hasAction = (mod: ModuleId, act: ActionType = 'view') => 
+      permList.some((p: any) => p.moduleId === mod && p.actions?.includes(act));
+
+    const isParticipantRole =
+      currentUser.roleId === 'role_1795107377511' ||
+      currentUser.roleId === 'participante' ||
+      role?.name?.trim().toLowerCase() === 'participante' ||
+      String((currentUser as any).roleName || '').trim().toLowerCase() === 'participante';
+
+    if (moduleId === 'reg_subsidios_portal' && (action === 'view' || action === 'create' || action === 'edit')) {
+      if (isParticipantRole || hasAction('reg_subsidios_portal', 'view') || hasAction('reg_subsidios', 'view')) {
+        return true;
+      }
+    }
+
     if (action === 'view') {
-      const permList = Array.isArray(userPerms) && userPerms.length > 0 
-        ? userPerms 
-        : (role?.permissions || []);
-
-      const hasAction = (mod: ModuleId, act: ActionType = 'view') => 
-        permList.some((p: any) => p.moduleId === mod && p.actions?.includes(act));
-
       if (moduleId === 'planning_dashboard' && (hasAction('planning_tasks') || hasAction('planning_my_tasks') || hasAction('planning_plans'))) return true;
       if (moduleId === 'planning_tasks' && hasAction('planning_dashboard')) return true;
       if (moduleId === 'planning_my_tasks' && (hasAction('planning_tasks') || hasAction('planning_dashboard'))) return true;
       if (moduleId === 'reg_painel' && hasAction('reg_cadastro')) return true;
       if (moduleId === 'reg_agenda_painel' && hasAction('reg_agenda')) return true;
-      if (moduleId === 'reg_subsidios_painel' && (hasAction('reg_subsidios') || hasAction('reg_subsidios_portal'))) return true;
+      if (
+        moduleId === 'reg_subsidios' &&
+        (isParticipantRole ||
+          hasAction('reg_subsidios_portal') ||
+          hasAction('reg_subsidios_oral') ||
+          hasAction('reg_subsidios_analise') ||
+          hasAction('reg_subsidios_minuta') ||
+          hasAction('reg_subsidios_painel'))
+      ) {
+        return true;
+      }
+      if (moduleId === 'reg_subsidios_painel' && (isParticipantRole || hasAction('reg_subsidios') || hasAction('reg_subsidios_portal'))) return true;
       if (moduleId === 'pub_painel' && hasAction('pub_cadastro')) return true;
       if (moduleId === 'analyze' && (hasAction('water_balances') || hasAction('explore') || hasAction('compare'))) return true;
       if (moduleId === 'overview_panels') return true;
@@ -604,7 +659,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   return (
     <AuthContext.Provider value={{ 
         currentUser, isSessionVerified, users, roles, departments,
-        loginWithCredentials, logout, checkPermission, hasRole,
+        loginWithCredentials, registerParticipant, logout, checkPermission, hasRole,
         addUser, updateUser, deleteUser,
         fetchRoles, addRole, updateRole, deleteRole,
         fetchDepartments, addDepartment, updateDepartment, deleteDepartment
