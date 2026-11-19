@@ -530,7 +530,10 @@ export default function App() {
       console.error(e);
     }
   }, [isDarkMode]);
-  const [isNotificationSidebarCollapsed, setIsNotificationSidebarCollapsed] = useState(false);
+  const [isNotificationSidebarCollapsed, setIsNotificationSidebarCollapsed] = useState<boolean>(() => {
+    const initialTarget = resolveDeepLinkTabFromLocation() || getStoredPostLoginRedirectTab();
+    return initialTarget === "reg_subsidios";
+  });
   const [notificationsMenuOpen, setNotificationsMenuOpen] = useState(true);
   const [notificationFilter, setNotificationFilter] = useState("unread");
   const [notificationSidebarWidth, setNotificationSidebarWidth] = useState<number>(() => {
@@ -545,7 +548,14 @@ export default function App() {
   const [isResizingNotificationSidebar, setIsResizingNotificationSidebar] = useState(false);
 
   useEffect(() => {
-    setIsNotificationSidebarCollapsed(false);
+    const isParticipantUser =
+      currentUser?.roleId === "role_1795107377511" ||
+      currentUser?.roleId === "participante" ||
+      String((currentUser as any)?.roleName || "").trim().toLowerCase() === "participante";
+    const target = resolveDeepLinkTabFromLocation() || getStoredPostLoginRedirectTab();
+    const shouldCollapseNotif =
+      target === "reg_subsidios" || isParticipantUser;
+    setIsNotificationSidebarCollapsed(shouldCollapseNotif);
     setNotificationsMenuOpen(true);
     try {
       localStorage.removeItem("adasa_notification_sidebar_collapsed");
@@ -1080,6 +1090,9 @@ export default function App() {
   }, [expandedSidebarSections]);
 
   useEffect(() => {
+    if (activeTab === "reg_subsidios") {
+      setIsNotificationSidebarCollapsed(true);
+    }
     if (activeTab === "home") {
       setExpandedSidebarSections({
         planning: true,
@@ -1815,6 +1828,9 @@ export default function App() {
   const handleTabChange = (newTab: typeof activeTab) => {
     setActiveTab(newTab);
     setIsMobileMenuOpen(false);
+    if (newTab === "reg_subsidios") {
+      setIsNotificationSidebarCollapsed(true);
+    }
     if (typeof window !== "undefined") {
       const currentTarget = resolveDeepLinkTabFromLocation();
       if (currentTarget && currentTarget !== newTab) {
