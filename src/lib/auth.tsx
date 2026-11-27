@@ -43,6 +43,7 @@ export const DEFAULT_ROLES: UserRole[] = [
       { moduleId: 'users', actions: ['view', 'create', 'edit', 'delete'] },
       { moduleId: 'fisc_operational', actions: ['view', 'create', 'edit', 'delete'] },
       { moduleId: 'recurso_painel', actions: ['view', 'create', 'edit', 'delete'] },
+      { moduleId: 'fisc_acertar', actions: ['view', 'create', 'edit', 'delete'] },
       { moduleId: 'overview_panels', actions: ['view'] },
     ]
   },
@@ -87,6 +88,7 @@ export const DEFAULT_ROLES: UserRole[] = [
       { moduleId: 'users', actions: ['view'] },
       { moduleId: 'fisc_operational', actions: ['view', 'create', 'edit'] },
       { moduleId: 'recurso_painel', actions: ['view', 'create', 'edit'] },
+      { moduleId: 'fisc_acertar', actions: ['view', 'create', 'edit'] },
       { moduleId: 'overview_panels', actions: ['view'] },
     ]
   },

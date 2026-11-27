@@ -76,7 +76,8 @@ import {
   EyeOff,
   Sun,
   Moon,
-  Presentation
+  Presentation,
+  BadgeCheck
 } from "lucide-react";
 import {
   LineChart,
@@ -142,6 +143,9 @@ import { NeonDatabaseConnectionTab } from "./components/NeonDatabaseConnectionTa
 
 import { enrichTasksWithStageDates } from "./utils/stageDatesGenerator";
 
+// Módulo Acertar (Fiscalização): carregado sob demanda, só quando a aba é aberta
+const AcertarModule = React.lazy(() => import("./modules/acertar"));
+
 type AppTabId =
   | "home"
   | "gerencial"
@@ -164,6 +168,7 @@ type AppTabId =
   | "pub_painel"
   | "fisc_operational"
   | "recurso_painel"
+  | "fisc_acertar"
   | "overview_panels"
   | "neon_db";
 
@@ -195,6 +200,8 @@ const DEEP_LINK_TAB_ALIASES: Record<string, AppTabId> = {
   pub_painel: "pub_painel",
   fisc_operational: "fisc_operational",
   recurso_painel: "recurso_painel",
+  fisc_acertar: "fisc_acertar",
+  acertar: "fisc_acertar",
   neon_db: "neon_db",
 };
 
@@ -210,6 +217,7 @@ const DEEP_LINK_TAB_LABELS: Partial<Record<AppTabId, string>> = {
   pub_painel: "Painel de Publicações",
   fisc_operational: "Painel de Fiscalização",
   recurso_painel: "Painel de Qualidade do Atendimento",
+  fisc_acertar: "Acertar — Auditoria e Certificação do SNIS",
   users: "Usuários e Permissões",
   neon_db: "Conexão com Banco de Dados Neon",
 };
@@ -1022,7 +1030,8 @@ export default function App() {
       targetTab === "compare" ||
       targetTab === "templates" ||
       targetTab === "fisc_operational" ||
-      targetTab === "recurso_painel"
+      targetTab === "recurso_painel" ||
+      targetTab === "fisc_acertar"
     ) {
       setExpandedSidebarSections((prev) => ({ ...prev, fiscalization: true }));
     }
@@ -5545,6 +5554,25 @@ const renderSupplyTable = () => {
                           Painel de Qualidade do Atendimento
                         </button>
                       </div>
+
+                      {/* Subsection: Metodologia Acertar */}
+                      {checkPermission("fisc_acertar", "view") && (
+                        <div className="space-y-1">
+                          <h5 className="text-[10px] font-bold text-white/40 uppercase tracking-wider mb-1 flex items-center gap-1 px-1">
+                            <BadgeCheck size={12} /> Metodologia Acertar
+                          </h5>
+                          <button
+                            onClick={() => {
+                              handleTabChange("fisc_acertar");
+                              setIsMobileMenuOpen(false);
+                            }}
+                            className={cn("w-full text-left justify-start px-4 py-2 rounded-xl flex items-center gap-3 transition-all text-xs font-semibold", activeTab === "fisc_acertar" ? "bg-white text-adasa-dark shadow-lg font-bold" : "text-white/85 hover:bg-white/5")}
+                          >
+                            <BadgeCheck size={18} className={activeTab === "fisc_acertar" ? "text-adasa-mid" : "text-white/50"} />
+                            Acertar — Auditoria do SNIS
+                          </button>
+                        </div>
+                      )}
                     </motion.div>
                   )}
                 </AnimatePresence>
@@ -6547,6 +6575,36 @@ const renderSupplyTable = () => {
                       {!isSidebarCollapsed && <span className="hidden md:inline">Painel de Qualidade do Atendimento</span>}
                     </button>
                   </div>
+
+                  {/* Subsection: Metodologia Acertar */}
+                  {checkPermission("fisc_acertar", "view") && (
+                    <div className="space-y-1 pt-1">
+                      {!isSidebarCollapsed && (
+                        <h5 className="text-[9px] font-bold text-white/40 uppercase tracking-wider mb-1 flex items-center gap-1 px-1.5">
+                          <BadgeCheck size={10} /> Metodologia Acertar
+                        </h5>
+                      )}
+                      <button
+                        title={isSidebarCollapsed ? "Acertar — Auditoria do SNIS" : undefined}
+                        onClick={() => handleTabChange("fisc_acertar")}
+                        className={cn(
+                          "w-full text-left justify-start px-4 py-2 rounded-xl flex items-center gap-3 transition-all duration-200 group text-xs font-semibold cursor-pointer",
+                          activeTab === "fisc_acertar"
+                            ? "bg-white/15 text-white shadow-lg border border-white/10 border-l-4 border-l-adasa-light pl-3"
+                            : "text-white/60 hover:text-white hover:bg-white/5 hover:translate-x-0.5",
+                        )}
+                      >
+                        <BadgeCheck
+                          size={16}
+                          className={cn(
+                            "flex-shrink-0 transition-colors",
+                            activeTab === "fisc_acertar" ? "text-adasa-light" : "text-white/40 group-hover:text-white/60",
+                          )}
+                        />
+                        {!isSidebarCollapsed && <span className="hidden md:inline">Acertar — Auditoria do SNIS</span>}
+                      </button>
+                    </div>
+                  )}
                 </motion.div>
               )}
             </AnimatePresence>
@@ -6812,7 +6870,7 @@ const renderSupplyTable = () => {
                      activePlanningSubTab === "responsibles" ? "Gerenciar Responsáveis" :
                      activePlanningSubTab === "models" ? "Gerenciar Modelos de Atividades" :
                      activePlanningSubTab === "radar" ? "Radar de Atividades" : "Importar Atividades")
-                  : activeTab === "reg_cadastro" ? "Gerenciar Resoluções" : activeTab === "reg_agenda" ? "Agenda Regulatória" : activeTab === "reg_subsidios" ? "Gerenciar Participação Social" : activeTab === "reg_subsidios_painel" ? "Painel Participação Social" : activeTab === "reg_painel" ? "Painel Estratégico de Resoluções" : activeTab === "reg_agenda_painel" ? "Painel da Agenda Regulatória" : activeTab === "pub_cadastro" ? "Gerenciar Publicações" : activeTab === "pub_painel" ? "Painel de Publicações" : activeTab === "fisc_operational" ? "Painel de Fiscalização" : activeTab === "recurso_painel" ? "Painel de Qualidade do Atendimento" : "Gerenciar Balanço Hídrico"}
+                  : activeTab === "reg_cadastro" ? "Gerenciar Resoluções" : activeTab === "reg_agenda" ? "Agenda Regulatória" : activeTab === "reg_subsidios" ? "Gerenciar Participação Social" : activeTab === "reg_subsidios_painel" ? "Painel Participação Social" : activeTab === "reg_painel" ? "Painel Estratégico de Resoluções" : activeTab === "reg_agenda_painel" ? "Painel da Agenda Regulatória" : activeTab === "pub_cadastro" ? "Gerenciar Publicações" : activeTab === "pub_painel" ? "Painel de Publicações" : activeTab === "fisc_operational" ? "Painel de Fiscalização" : activeTab === "recurso_painel" ? "Painel de Qualidade do Atendimento" : activeTab === "fisc_acertar" ? "Acertar — Auditoria e Certificação do SNIS" : "Gerenciar Balanço Hídrico"}
               </h1>
 
               {/* Botão interativo para Tornar Painel Público / Tornar Painel Privado e Copiar Link no Título do Painel */}
@@ -6870,7 +6928,7 @@ const renderSupplyTable = () => {
                             ? "Gerencie e alterne em tempo real a conexão PostgreSQL do aplicativo entre os ambientes de Desenvolvimento e Produção no Neon."
                           : activeTab === "planning"
                             ? (isMyTasksSelected ? "Gerencie e acompanhe as atividades atribuídas diretamente ao seu usuário." : "Gerencie o cronograma consolidado, planos, áreas e status de execução.")
-                            : activeTab === "reg_cadastro" ? "Gestão do acervo de normas, atos legais e resoluções aplicados à regulação do saneamento básico e recursos hídricos." : activeTab === "reg_agenda" ? "Cadastro e acompanhamento de metas, temas e ações da agenda regulatória." : activeTab === "reg_subsidios" ? "Módulo de participação social e recebimento de contribuições para normas e resoluções." : activeTab === "reg_subsidios_painel" ? "Acompanhamento gerencial das ações de participação social, consultas públicas e tomadas de subsídios." : activeTab === "reg_painel" ? "Estoque Regulatório da Superintendência de Abastecimento de Água e Esgoto" : activeTab === "reg_agenda_painel" ? "Acompanhamento estratégico, metas, indicadores gráficos e percentual de entregas dos itens da Agenda Regulatória." : activeTab === "pub_cadastro" ? "Gestão do acervo bibliográfico, relatórios anuais de atividades, boletins informativos e artigos de pesquisa científica." : activeTab === "pub_painel" ? "Painel analítico gráfico de publicações, volumes históricos, distribuição de documentos e filtro do acervo próximo." : activeTab === "fisc_operational" ? "Painel estratégico de monitoramento das ações de fiscalização, constatações, não conformidades e termos emitidos." : activeTab === "recurso_painel" ? "Painel estratégico de acompanhamento de demandas de ouvidoria, prazos, andamento e penalidades aplicadas." : "Gerencie os balanços hídricos e cadastre novas informações."}
+                            : activeTab === "reg_cadastro" ? "Gestão do acervo de normas, atos legais e resoluções aplicados à regulação do saneamento básico e recursos hídricos." : activeTab === "reg_agenda" ? "Cadastro e acompanhamento de metas, temas e ações da agenda regulatória." : activeTab === "reg_subsidios" ? "Módulo de participação social e recebimento de contribuições para normas e resoluções." : activeTab === "reg_subsidios_painel" ? "Acompanhamento gerencial das ações de participação social, consultas públicas e tomadas de subsídios." : activeTab === "reg_painel" ? "Estoque Regulatório da Superintendência de Abastecimento de Água e Esgoto" : activeTab === "reg_agenda_painel" ? "Acompanhamento estratégico, metas, indicadores gráficos e percentual de entregas dos itens da Agenda Regulatória." : activeTab === "pub_cadastro" ? "Gestão do acervo bibliográfico, relatórios anuais de atividades, boletins informativos e artigos de pesquisa científica." : activeTab === "pub_painel" ? "Painel analítico gráfico de publicações, volumes históricos, distribuição de documentos e filtro do acervo próximo." : activeTab === "fisc_operational" ? "Painel estratégico de monitoramento das ações de fiscalização, constatações, não conformidades e termos emitidos." : activeTab === "recurso_painel" ? "Painel estratégico de acompanhamento de demandas de ouvidoria, prazos, andamento e penalidades aplicadas." : activeTab === "fisc_acertar" ? "Metodologia Acertar: auditorias, avaliação de confiança e exatidão, testes de controle, evidências e acervo de dados do prestador." : "Gerencie os balanços hídricos e cadastre novas informações."}
               </p>
             )}
           </div>
@@ -10984,6 +11042,21 @@ const renderSupplyTable = () => {
               className="w-full"
             >
               <RecursoPainel tasks={tasks} plans={plans} onEditTaskClick={(id) => console.log('Edit', id)} />
+            </motion.div>
+            </RequirePermission>
+          ) : activeTab === "fisc_acertar" ? (
+            <RequirePermission moduleId="fisc_acertar" action="view" fallback={<div className="p-8 text-center text-slate-500">Acesso negado.</div>}>
+            <motion.div
+              key="fisc_acertar"
+              initial={{ opacity: 0, scale: 0.98 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.98 }}
+              transition={{ duration: 0.3, ease: "easeOut" }}
+              className="w-full"
+            >
+              <React.Suspense fallback={<div className="p-8 text-center text-sm font-medium text-slate-500">Carregando o Acertar…</div>}>
+                <AcertarModule onSessionExpired={logout} />
+              </React.Suspense>
             </motion.div>
             </RequirePermission>
           ) : activeTab === "gerencial" ? (

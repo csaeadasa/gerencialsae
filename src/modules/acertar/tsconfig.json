@@ -1,0 +1,21 @@
+{
+  // Checagem de tipos do módulo Acertar (npm run lint roda este projeto depois do principal).
+  //
+  // O Gerencial SAE não tem os tipos do React instalados — o restante do sistema é checado com o React
+  // "sem tipos". As telas do Acertar foram escritas com tipagem completa, então aqui (e só aqui) os
+  // imports de "react" apontam para os tipos oficiais, instalados com outro nome para não afetar o
+  // projeto principal: devDependency "acertar-react-types" = @types/react.
+  "extends": "../../../tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "react": ["../../../node_modules/acertar-react-types/index.d.ts"],
+      "react/jsx-runtime": ["../../../node_modules/acertar-react-types/jsx-runtime.d.ts"],
+      "react/jsx-dev-runtime": ["../../../node_modules/acertar-react-types/jsx-dev-runtime.d.ts"]
+    },
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true
+  },
+  "include": ["./**/*.ts", "./**/*.tsx"],
+  "exclude": ["./index.d.ts"]
+}

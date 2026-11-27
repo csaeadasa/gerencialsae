@@ -8,6 +8,7 @@ import { parse } from "csv-parse/sync";
 import { hashPassword, PASSWORD_HASH_PREFIX, verifyPassword } from "./server/core/security/password.js";
 import { GoogleGenAI, Type } from "@google/genai";
 import { createHash, randomBytes } from "node:crypto";
+import { ACERTAR_API_PREFIX, ACERTAR_MODULE_ID, acertarPermissionAction, createAcertarRouter, runAcertarMigrations, setAcertarConnectionResolver } from "./server/acertar/index.js";
 
 export const app = express();
 let dbPool: Pool | null = null;
@@ -184,6 +185,10 @@ function getActiveConnectionString(): string {
   return (activeUrl && activeUrl.trim()) || process.env.DATABASE_URL || process.env.POSTGRES_URL || "";
 }
 
+// Módulo Acertar: sem ACERTAR_DATABASE_URL, usa sempre o MESMO banco ativo do sistema (Produção ou
+// Desenvolvimento, inclusive o escolhido na tela de conexão Neon), e não só a variável DATABASE_URL.
+setAcertarConnectionResolver(getActiveConnectionString);
+
 function parseNeonConnectionDetails(rawUrl: string): { normalizedUrl: string; host: string; database: string } {
   const trimmed = rawUrl.trim();
   const parsedConnection = new URL(trimmed);
@@ -227,6 +232,25 @@ function getDbPool(): Pool {
 const SESSION_COOKIE = "adasa_session";
 const SESSION_DURATION_MS = 12 * 60 * 60 * 1000;
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
+const localDevSessionTokens = new Set<string>();
+
+function isLocalDevelopmentAuthEnabled(): boolean {
+  return process.env.NODE_ENV !== "production" && process.env.LOCAL_DEV_AUTH === "true";
+}
+
+function getLocalDevelopmentUser() {
+  return {
+    id: "local-admin",
+    name: "Administrador Local",
+    email: process.env.LOCAL_DEV_AUTH_EMAIL || "admin@adasa.gov.br",
+    role_id: "admin",
+    status: "active",
+    department_id: null,
+    department_sigla: null,
+    department_nome: null,
+    permissions: [],
+  };
+}
 
 function hashSessionToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
@@ -247,8 +271,8 @@ function readCookie(req: express.Request, name: string): string | null {
 function setSessionCookie(req: express.Request, res: express.Response, token: string, maxAge: number) {
   res.cookie(SESSION_COOKIE, token, {
     httpOnly: true,
-    secure: true,
-    sameSite: "none",
+    secure: process.env.NODE_ENV === "production",
+    sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
     path: "/",
     maxAge,
   });
@@ -295,6 +319,9 @@ function isPublicApiRequest(req: express.Request): boolean {
 }
 
 function requiredModuleForPath(apiPath: string, method: string = "GET"): string[] | null {
+  // Módulo Acertar: leitura e escrita exigem a permissão fisc_acertar (dados de auditoria não são públicos)
+  if (apiPath.startsWith(ACERTAR_API_PREFIX)) return [ACERTAR_MODULE_ID];
+
   // GET requests are open/read-only except sensitive user administration
   if (method === "GET") {
     if (apiPath.startsWith("/users")) return ["users"];
@@ -328,6 +355,10 @@ function requiredModuleForPath(apiPath: string, method: string = "GET"): string[
 async function authenticateApiRequest(req: express.Request, res: express.Response, next: express.NextFunction) {
   if (isPublicApiRequest(req)) return next();
   const token = readCookie(req, SESSION_COOKIE);
+  if (isLocalDevelopmentAuthEnabled() && token && localDevSessionTokens.has(token)) {
+    (req as any).authUser = getLocalDevelopmentUser();
+    return next();
+  }
   if (!token) return res.status(401).json({ success: false, error: "Sessão necessária." });
 
   try {
@@ -352,7 +383,8 @@ async function authenticateApiRequest(req: express.Request, res: express.Respons
     (req as any).authUser = user;
     const requiredModules = requiredModuleForPath(req.path, req.method);
     if (requiredModules && user.role_id !== "admin") {
-      const action = req.method === "GET" ? "view" : req.method === "DELETE" ? "delete" : req.method === "POST" ? "create" : "edit";
+      const action = acertarPermissionAction(req.method, req.path)
+        ?? (req.method === "GET" ? "view" : req.method === "DELETE" ? "delete" : req.method === "POST" ? "create" : "edit");
       const permissions = Array.isArray(user.permissions) ? user.permissions : [];
       const isParticipantRole =
         user.role_id === "role_1795107377511" ||
@@ -366,7 +398,8 @@ async function authenticateApiRequest(req: express.Request, res: express.Respons
             (permission.moduleId === "reg_subsidios_portal" && permission.actions?.length > 0))
         ) ||
         (isParticipantRole && requiredModules.includes("reg_subsidios_portal"));
-      if (!allowed && req.method !== "GET") {
+      // GETs seguem abertos para usuários logados, exceto no Acertar (leitura também exige permissão)
+      if (!allowed && (req.method !== "GET" || requiredModules.includes(ACERTAR_MODULE_ID))) {
         return res.status(403).json({ success: false, error: "Permissão insuficiente para esta operação." });
       }
     }
@@ -848,7 +881,8 @@ async function runStartupMigration() {
                 { moduleId: 'geo', actions: ['view'] },
                 { moduleId: 'users', actions: ['view', 'create', 'edit', 'delete'] },
                 { moduleId: 'fisc_operational', actions: ['view', 'create', 'edit', 'delete'] },
-                { moduleId: 'recurso_painel', actions: ['view', 'create', 'edit', 'delete'] }
+                { moduleId: 'recurso_painel', actions: ['view', 'create', 'edit', 'delete'] },
+                { moduleId: 'fisc_acertar', actions: ['view', 'create', 'edit', 'delete'] }
               ]
             },
             {
@@ -891,7 +925,8 @@ async function runStartupMigration() {
                 { moduleId: 'geo', actions: ['view'] },
                 { moduleId: 'users', actions: ['view'] },
                 { moduleId: 'fisc_operational', actions: ['view', 'create', 'edit'] },
-                { moduleId: 'recurso_painel', actions: ['view', 'create', 'edit'] }
+                { moduleId: 'recurso_painel', actions: ['view', 'create', 'edit'] },
+                { moduleId: 'fisc_acertar', actions: ['view', 'create', 'edit'] }
               ]
             },
             {
@@ -945,13 +980,21 @@ async function runStartupMigration() {
             );
           }
         } else {
-          // Update existing admin/regulator roles to include reg_subsidios_oral if missing
+          // Update existing admin/regulator roles to include modules added after the first deploy
+          // (reg_subsidios_oral, fisc_acertar) if missing
           const existingRoles = await client.query("SELECT id, permissions FROM au_roles WHERE id IN ('admin', 'regulator')");
           for (const row of existingRoles.rows) {
             let perms = typeof row.permissions === 'string' ? JSON.parse(row.permissions) : row.permissions;
-            if (Array.isArray(perms) && !perms.some((p: any) => p.moduleId === 'reg_subsidios_oral')) {
-              const actions = row.id === 'admin' ? ['view', 'create', 'edit', 'delete'] : ['view', 'create', 'edit'];
-              perms.push({ moduleId: 'reg_subsidios_oral', actions });
+            if (!Array.isArray(perms)) continue;
+            const actions = row.id === 'admin' ? ['view', 'create', 'edit', 'delete'] : ['view', 'create', 'edit'];
+            let changed = false;
+            for (const moduleId of ['reg_subsidios_oral', 'fisc_acertar']) {
+              if (!perms.some((p: any) => p.moduleId === moduleId)) {
+                perms.push({ moduleId, actions });
+                changed = true;
+              }
+            }
+            if (changed) {
               await client.query("UPDATE au_roles SET permissions = $1 WHERE id = $2", [JSON.stringify(perms), row.id]);
             }
           }
@@ -1764,6 +1807,8 @@ async function runStartupMigration() {
 
 export async function startServer(isVercel = false) {
   await runStartupMigration();
+  // Módulo Acertar: cria/verifica o schema "acertar" e suas tabelas (idempotente)
+  await runAcertarMigrations();
 
   const PORT = 3000;
 
@@ -1778,6 +1823,9 @@ export async function startServer(isVercel = false) {
   });
   app.use(express.json({ limit: process.env.JSON_BODY_LIMIT || "30mb" }));
   app.use("/api", authenticateApiRequest);
+
+  // Módulo Acertar (Fiscalização): API própria em /api/acertar, protegida pela sessão acima
+  app.use(`/api${ACERTAR_API_PREFIX}`, createAcertarRouter());
 
   const publicPath = path.join(process.cwd(), "public");
   if (!fs.existsSync(publicPath)) {
@@ -2448,6 +2496,8 @@ export async function startServer(isVercel = false) {
       // Initialize the new pool and ensure schema migrations on the target database
       const newPool = getDbPool();
       await runStartupMigration();
+      // Acertar: o pool do módulo passa a apontar para o novo banco; garante o schema "acertar" nele
+      await runAcertarMigrations();
 
       // Ensure the user's current session remains valid on the newly activated database
       if (activeSessionCarryOver) {
@@ -4366,6 +4416,29 @@ export async function startServer(isVercel = false) {
       }
       if (attempt && attempt.resetAt <= now) loginAttempts.delete(attemptKey);
 
+      const localUser = getLocalDevelopmentUser();
+      if (isLocalDevelopmentAuthEnabled()
+        && email.trim().toLowerCase() === localUser.email.toLowerCase()
+        && password === (process.env.LOCAL_DEV_AUTH_PASSWORD || "1234")) {
+        const sessionToken = randomBytes(32).toString("base64url");
+        localDevSessionTokens.add(sessionToken);
+        loginAttempts.delete(attemptKey);
+        setSessionCookie(req, res, sessionToken, SESSION_DURATION_MS);
+        return res.json({
+          success: true,
+          user: {
+            id: localUser.id,
+            name: localUser.name,
+            email: localUser.email,
+            roleId: localUser.role_id,
+            roleName: "Administrador",
+            status: localUser.status,
+            permissions: localUser.permissions,
+            departmentId: null,
+          },
+        });
+      }
+
       const pool = getDbPool();
       let result = await pool.query(
         `SELECT u.id, u.name, u.email, u.password, u.role_id, u.status, u.department_id,
@@ -4711,7 +4784,11 @@ export async function startServer(isVercel = false) {
 
   app.post("/api/auth/logout", async (req, res) => {
     const token = readCookie(req, SESSION_COOKIE);
-    if (token) await getDbPool().query("DELETE FROM au_sessions WHERE token_hash = $1", [hashSessionToken(token)]);
+    if (token && localDevSessionTokens.has(token)) {
+      localDevSessionTokens.delete(token);
+    } else if (token) {
+      await getDbPool().query("DELETE FROM au_sessions WHERE token_hash = $1", [hashSessionToken(token)]);
+    }
     setSessionCookie(req, res, "", 0);
     res.json({ success: true });
   });

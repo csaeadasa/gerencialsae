@@ -9,8 +9,16 @@
     "start": "node dist/server.cjs",
     "preview": "vite preview",
     "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
-    "lint": "tsc --noEmit",
-    "check": "npm run lint && npm run build"
+    "lint": "tsc --noEmit && tsc --noEmit -p src/modules/acertar",
+    "check": "npm run lint && npm run build",
+    "acertar:check-db": "tsx scripts/acertar/check-db.ts",
+    "acertar:testar": "tsx scripts/acertar/testar-metodologia.ts",
+    "acertar:migrate": "tsx scripts/acertar/migrate.ts up",
+    "acertar:migrate:down": "tsx scripts/acertar/migrate.ts down",
+    "acertar:seed": "tsx scripts/acertar/seed.ts",
+    "acertar:setup": "npm run acertar:migrate && npm run acertar:seed",
+    "acertar:importar": "tsx scripts/acertar/importar-acervo.js",
+    "acertar:importar:auditoria": "tsx scripts/acertar/importar-auditoria.ts"
   },
   "engines": {
     "node": ">=20.16 <25"
@@ -36,12 +44,15 @@
     "mammoth": "^1.12.1",
     "motion": "^12.23.24",
     "multer": "^2.2.0",
+    "papaparse": "^5.7.1",
     "pdf-parse": "^2.4.5",
     "pg": "^8.21.0",
     "pizzip": "^3.2.0",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
     "react-leaflet": "^5.0.0",
+    "react-router-dom": "^7.18.5",
+    "read-excel-file": "^9.3.17",
     "recharts": "^3.10.1",
     "tailwind-merge": "^3.6.0",
     "tailwindcss": "^4.1.14",
@@ -55,13 +66,17 @@
     "@types/leaflet": "^1.9.21",
     "@types/leaflet.markercluster": "^1.5.5",
     "@types/node": "^22.14.0",
+    "@types/papaparse": "^5.5.2",
     "@types/pg": "^8.20.0",
     "@typescript-eslint/eslint-plugin": "^8.61.0",
     "@typescript-eslint/parser": "^8.61.0",
+    "acertar-react-types": "npm:@types/react@^19.3.0",
+    "adm-zip": "^0.6.1",
     "eslint": "^10.4.1",
     "eslint-plugin-unused-imports": "^4.4.1",
     "sharp": "^0.35.4",
-    "tsx": "^4.21.0"
+    "tsx": "^4.21.0",
+    "unpdf": "^1.9.1"
   },
   "overrides": {
     "qs": "6.16.0"

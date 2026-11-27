@@ -448,7 +448,7 @@ export function UserManagementTab({ initialTab = "users" }: UserManagementTabPro
     },
     {
       category: 'Fiscalização e Recursos',
-      modules: ['fisc_operational', 'recurso_painel']
+      modules: ['fisc_operational', 'recurso_painel', 'fisc_acertar']
     },
     {
       category: 'Gerencial & Mapas',
@@ -493,6 +493,7 @@ export function UserManagementTab({ initialTab = "users" }: UserManagementTabPro
     pub_painel: 'Painel de Publicações',
     fisc_operational: 'Painel de Fiscalização',
     recurso_painel: 'Painel de Qualidade do Atendimento',
+    fisc_acertar: 'Acertar — Auditoria e Certificação do SNIS',
     dashboard: 'Painel Geral Gerencial (Hub)',
     public_hub: 'Portal da Transparência / Consulta Pública',
     overview_panels: 'Visão Geral Consolidada (Painéis Gerenciais)',

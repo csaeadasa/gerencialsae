@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* Módulo Acertar (Fiscalização): tema e estilos próprios, restritos à área do módulo */
+@import "./modules/acertar/acertar.css";
+
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {

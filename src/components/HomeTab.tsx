@@ -9,8 +9,8 @@ import {
   ListTodo, 
   BookmarkCheck, 
   Users, 
-  Tags, 
-  ClipboardList, 
+  Tags,
+  ClipboardList,
   BarChart3, 
   CalendarCheck, 
   FileText, 
@@ -35,7 +35,8 @@ import {
   Calendar,
   User,
   FileDigit,
-  Filter
+  Filter,
+  BadgeCheck
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { Task, Area } from "../types";
@@ -1820,6 +1821,35 @@ export function HomeTab({
             </div>
             <div className="flex items-center gap-1 text-xs font-bold text-indigo-600 mt-2">
               Visualizar painel <ArrowRight size={14} className="transform group-hover:translate-x-1 transition-transform" />
+            </div>
+          </motion.div>
+        </div>
+
+        <div className="flex items-center gap-2 mb-4 mt-8">
+          <div className="p-1 px-2.5 bg-slate-100 text-slate-500 rounded-lg text-[10px] font-black uppercase tracking-widest border border-slate-200">
+            Sub-Módulo 3.3
+          </div>
+          <h3 className="text-xs font-black text-slate-600 uppercase tracking-widest">Metodologia Acertar</h3>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          {/* Sub-Módulo 3.3.1: Acertar — auditoria e certificação das informações do SNIS */}
+          <motion.div
+            whileHover={{ y: -3 }}
+            onClick={() => handleProtectedNavigate("fisc_acertar", undefined, "fisc_acertar")}
+            className="p-6 rounded-2xl border border-sky-200 hover:border-sky-400 bg-white cursor-pointer group shadow-sm hover:shadow-md transition-all duration-300 flex flex-col justify-between"
+          >
+            <div>
+              <div className="mb-4 p-3 rounded-xl bg-sky-50 text-sky-600 w-max border border-sky-100 group-hover:bg-sky-100 group-hover:text-sky-700 transition-colors">
+                <BadgeCheck size={24} />
+              </div>
+              <h3 className="text-base font-bold text-slate-800 mb-1.5 leading-tight">Acertar — Auditoria e Certificação do SNIS</h3>
+              <p className="text-slate-500 text-xs font-medium leading-relaxed mb-4">
+                Auditorias por prestadora e ano: avaliação de confiança e exatidão, solicitações dos testes de controle, evidências substantivas, autodiagnóstico e acervo de documentos e indicadores.
+              </p>
+            </div>
+            <div className="flex items-center gap-1 text-xs font-bold text-sky-700 mt-2">
+              Abrir o Acertar <ArrowRight size={14} className="transform group-hover:translate-x-1 transition-transform" />
             </div>
           </motion.div>
         </div>
