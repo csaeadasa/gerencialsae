@@ -1,6 +1,7 @@
 import * as React from "react";
 import { useState, useEffect } from "react";
-import { Plus, Edit2, Trash2, ArrowUpRight, Search, X, Upload, CheckCircle2, ChevronDown, ChevronUp, FileSpreadsheet, ArrowUpDown, ArrowDown, ArrowUp } from "lucide-react";
+import { Plus, Edit2, Trash2, ArrowUpRight, Search, X, Upload, Download, CheckCircle2, ChevronDown, ChevronUp, FileSpreadsheet, ArrowUpDown, ArrowDown, ArrowUp } from "lucide-react";
+import * as XLSX from "xlsx";
 
 interface Resolution {
   id: number;
@@ -342,6 +343,47 @@ export function ResolutionsTab({ showToast, currentUser }: ResolutionsTabProps) 
     return 0;
   });
 
+  const handleExportExcel = () => {
+    if (sortedFilteredResolutions.length === 0) {
+      showToast("Não há resoluções filtradas para exportar.", "error");
+      return;
+    }
+
+    const exportData = sortedFilteredResolutions.map((res) => ({
+      "Espécie": res.especie || "",
+      "Número": res.numero,
+      "Ano": res.ano,
+      "Data": res.data || "",
+      "Ementa": res.ementa || "",
+      "Situação": res.situacao || "",
+      "Área": res.area || "",
+      "Segmento / Assunto": res.segmento || "",
+      "Tipo Regulatório": res.tipo || "",
+      "Link": res.link || "",
+    }));
+
+    const worksheet = XLSX.utils.json_to_sheet(exportData);
+    worksheet["!cols"] = [
+      { wch: 16 }, // Espécie
+      { wch: 10 }, // Número
+      { wch: 10 }, // Ano
+      { wch: 14 }, // Data
+      { wch: 70 }, // Ementa
+      { wch: 24 }, // Situação
+      { wch: 24 }, // Área
+      { wch: 30 }, // Segmento / Assunto
+      { wch: 18 }, // Tipo Regulatório
+      { wch: 45 }, // Link
+    ];
+
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, worksheet, "Resoluções");
+
+    const todayStr = new Date().toISOString().split("T")[0];
+    XLSX.writeFile(workbook, `resolucoes_regulatorias_${todayStr}.xlsx`);
+    showToast(`${sortedFilteredResolutions.length} resolução(ões) exportada(s) para Excel com sucesso!`, "success");
+  };
+
   return (
     <div className="w-full bg-white rounded-3xl p-8 shadow-sm border border-slate-200 text-left flex flex-col relative min-h-[80vh]">
       {/* Header section similar to Cadastro de Categorias */}
@@ -355,16 +397,24 @@ export function ResolutionsTab({ showToast, currentUser }: ResolutionsTabProps) 
             Gestão do acervo de normas, atos legais e resoluções aplicados à regulação do saneamento básico e recursos hídricos.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           <button
             onClick={() => setIsImportModalOpen(true)}
-            className="flex items-center gap-2 border-2 border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-slate-700 px-5 py-3 rounded-xl text-xs font-black uppercase tracking-wider transition-all"
+            className="flex items-center gap-2 border-2 border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-slate-700 px-5 py-3 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer"
           >
             <Upload size={16} /> Importar CSV
           </button>
           <button
+            onClick={handleExportExcel}
+            disabled={sortedFilteredResolutions.length === 0}
+            title="Exportar resoluções filtradas para planilha Excel (.xlsx)"
+            className="flex items-center gap-2 border-2 border-emerald-200 bg-emerald-50/70 hover:bg-emerald-100/80 hover:border-emerald-300 text-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed px-5 py-3 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer"
+          >
+            <Download size={16} /> Exportar Excel
+          </button>
+          <button
             onClick={handleOpenNew}
-            className="flex items-center gap-2 bg-adasa-mid hover:bg-adasa-hover text-white px-5 py-3 rounded-xl text-xs font-black uppercase tracking-wider transition-all shadow-md shadow-adasa-dark/20"
+            className="flex items-center gap-2 bg-adasa-mid hover:bg-adasa-hover text-white px-5 py-3 rounded-xl text-xs font-black uppercase tracking-wider transition-all shadow-md shadow-adasa-dark/20 cursor-pointer"
           >
             <Plus size={16} /> Nova Resolução
           </button>

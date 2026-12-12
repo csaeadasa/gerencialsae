@@ -9,6 +9,8 @@ import { hashPassword, PASSWORD_HASH_PREFIX, verifyPassword } from "./server/cor
 import { GoogleGenAI, Type } from "@google/genai";
 import { createHash, randomBytes } from "node:crypto";
 import { ACERTAR_API_PREFIX, ACERTAR_MODULE_ID, acertarPermissionAction, createAcertarRouter, runAcertarMigrations, setAcertarConnectionResolver } from "./server/acertar/index.js";
+import { createPdiRouter, ensurePdiTablesAndSeed } from "./server/routes/pdiRoutes.js";
+import { createGuardiaoRouter, ensureGuardiaoTables } from "./server/routes/guardiaoRoutes.js";
 
 export const app = express();
 let dbPool: Pool | null = null;
@@ -268,14 +270,73 @@ function readCookie(req: express.Request, name: string): string | null {
   return null;
 }
 
+function isSecureRequest(req: express.Request): boolean {
+  if (req.secure) return true;
+  const forwardedProto = String(req.headers["x-forwarded-proto"] || "")
+    .split(",")[0]
+    .trim()
+    .toLowerCase();
+  if (forwardedProto === "https") return true;
+  const origin = String(req.headers.origin || "").toLowerCase();
+  if (origin.startsWith("https://")) return true;
+  const referer = String(req.headers.referer || "").toLowerCase();
+  if (referer.startsWith("https://")) return true;
+  return (
+    process.env.NODE_ENV === "production" ||
+    Boolean(process.env.VERCEL) ||
+    Boolean(process.env.K_SERVICE) ||
+    String(process.env.APP_URL || "").startsWith("https://")
+  );
+}
+
 function setSessionCookie(req: express.Request, res: express.Response, token: string, maxAge: number) {
+  const secure = isSecureRequest(req);
   res.cookie(SESSION_COOKIE, token, {
     httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
+    secure,
+    sameSite: secure ? "none" : "lax",
+    partitioned: secure,
     path: "/",
     maxAge,
   });
+}
+
+function isValidCookieMutationOrigin(req: express.Request): boolean {
+  const method = req.method.toUpperCase();
+  if (method === "GET" || method === "HEAD" || method === "OPTIONS") return true;
+  if (req.headers["x-requested-with"]) return true;
+
+  const allowedHosts = new Set<string>();
+  const addHost = (raw: string | string[] | undefined) => {
+    const first = Array.isArray(raw) ? raw[0] : raw;
+    if (!first) return;
+    const host = first.split(",")[0].trim().toLowerCase();
+    if (host) allowedHosts.add(host);
+  };
+  addHost(req.headers["x-forwarded-host"]);
+  addHost(req.headers.host);
+
+  const originHeader = req.headers.origin;
+  if (typeof originHeader === "string" && originHeader && originHeader !== "null") {
+    try {
+      const originHost = new URL(originHeader).host.toLowerCase();
+      return allowedHosts.has(originHost);
+    } catch {
+      return false;
+    }
+  }
+
+  const refererHeader = req.headers.referer;
+  if (typeof refererHeader === "string" && refererHeader) {
+    try {
+      const refererHost = new URL(refererHeader).host.toLowerCase();
+      return allowedHosts.has(refererHost);
+    } catch {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 function isPublicApiRequest(req: express.Request): boolean {
@@ -313,6 +374,8 @@ function isPublicApiRequest(req: express.Request): boolean {
   if (publicPaths.has(req.path)) return true;
   if (req.path.startsWith("/fiscalizacao-mapas")) return true;
   if (req.path.startsWith("/reg/participations") || req.path.startsWith("/reg/tomadas")) return true;
+  if (req.path.startsWith("/reg/pdi")) return true;
+  if (req.path.startsWith("/reg/guardiao")) return true;
   if (req.path.startsWith("/save-module") && req.method === "GET") return true;
 
   return false;
@@ -328,6 +391,12 @@ function requiredModuleForPath(apiPath: string, method: string = "GET"): string[
     return null;
   }
 
+  if (apiPath.startsWith("/reg/pdi")) {
+    return ["reg_pdi"];
+  }
+  if (apiPath.startsWith("/reg/guardiao")) {
+    return ["reg_guardiao"];
+  }
   if (apiPath.startsWith("/reg/contributions")) {
     return ["reg_subsidios", "reg_subsidios_portal", "reg_subsidios_oral"];
   }
@@ -354,6 +423,9 @@ function requiredModuleForPath(apiPath: string, method: string = "GET"): string[
 
 async function authenticateApiRequest(req: express.Request, res: express.Response, next: express.NextFunction) {
   if (isPublicApiRequest(req)) return next();
+  if (!isValidCookieMutationOrigin(req)) {
+    return res.status(403).json({ success: false, error: "Origem da requisição não autorizada." });
+  }
   const token = readCookie(req, SESSION_COOKIE);
   if (isLocalDevelopmentAuthEnabled() && token && localDevSessionTokens.has(token)) {
     (req as any).authUser = getLocalDevelopmentUser();
@@ -1807,16 +1879,37 @@ async function runStartupMigration() {
 
 export async function startServer(isVercel = false) {
   await runStartupMigration();
+  // Módulo PDI Adasa/Caesb: cria/verifica tabelas re_pdi_* e aplica seed idempotente
+  try {
+    const pdiClient = await getDbPool().connect();
+    try {
+      await ensurePdiTablesAndSeed(pdiClient);
+    } finally {
+      pdiClient.release();
+    }
+  } catch (err: any) {
+    console.warn("Aviso ao inicializar tabelas PDI Adasa/Caesb:", err?.message || err);
+  }
+  // Módulo Prêmio Guardião da Água: cria/verifica tabelas re_guardiao_*
+  try {
+    const guardiaoClient = await getDbPool().connect();
+    try {
+      await ensureGuardiaoTables(guardiaoClient);
+    } finally {
+      guardiaoClient.release();
+    }
+  } catch (err: any) {
+    console.warn("Aviso ao inicializar tabelas Prêmio Guardião da Água:", err?.message || err);
+  }
   // Módulo Acertar: cria/verifica o schema "acertar" e suas tabelas (idempotente)
   await runAcertarMigrations();
 
   const PORT = 3000;
 
   app.disable("x-powered-by");
-  if (process.env.VERCEL || process.env.NODE_ENV === "production") app.set("trust proxy", 1);
+  app.set("trust proxy", 1);
   app.use((_req, res, next) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("X-Frame-Options", "SAMEORIGIN");
     res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
     res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=(self)");
     next();
@@ -1826,6 +1919,10 @@ export async function startServer(isVercel = false) {
 
   // Módulo Acertar (Fiscalização): API própria em /api/acertar, protegida pela sessão acima
   app.use(`/api${ACERTAR_API_PREFIX}`, createAcertarRouter());
+
+  // Módulo PDI Adasa/Caesb e Prêmio Guardião da Água (Regulação — Projetos Especiais)
+  app.use("/api/reg/pdi", createPdiRouter(getDbPool));
+  app.use("/api/reg/guardiao", createGuardiaoRouter(getDbPool));
 
   const publicPath = path.join(process.cwd(), "public");
   if (!fs.existsSync(publicPath)) {
@@ -4509,6 +4606,10 @@ export async function startServer(isVercel = false) {
           { moduleId: 'reg_subsidios_oral', actions: ['view', 'create', 'edit'] },
           { moduleId: 'reg_subsidios_analise', actions: ['view', 'create', 'edit'] },
           { moduleId: 'reg_subsidios_minuta', actions: ['view', 'create', 'edit'] },
+          { moduleId: 'reg_pdi', actions: ['view', 'create', 'edit'] },
+          { moduleId: 'reg_pdi_painel', actions: ['view'] },
+          { moduleId: 'reg_guardiao', actions: ['view', 'create', 'edit'] },
+          { moduleId: 'reg_guardiao_painel', actions: ['view'] },
           { moduleId: 'pub_cadastro', actions: ['view', 'create', 'edit'] },
           { moduleId: 'pub_painel', actions: ['view'] },
           { moduleId: 'dashboard', actions: ['view'] },
@@ -4752,6 +4853,10 @@ export async function startServer(isVercel = false) {
         { moduleId: 'reg_subsidios_oral', actions: ['view', 'create', 'edit'] },
         { moduleId: 'reg_subsidios_analise', actions: ['view', 'create', 'edit'] },
         { moduleId: 'reg_subsidios_minuta', actions: ['view', 'create', 'edit'] },
+        { moduleId: 'reg_pdi', actions: ['view', 'create', 'edit'] },
+        { moduleId: 'reg_pdi_painel', actions: ['view'] },
+        { moduleId: 'reg_guardiao', actions: ['view', 'create', 'edit'] },
+        { moduleId: 'reg_guardiao_painel', actions: ['view'] },
         { moduleId: 'pub_cadastro', actions: ['view', 'create', 'edit'] },
         { moduleId: 'pub_painel', actions: ['view'] },
         { moduleId: 'dashboard', actions: ['view'] },

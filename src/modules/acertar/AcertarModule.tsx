@@ -5,7 +5,7 @@
 //  - a API fica em /api/acertar (server/acertar) e as tabelas no schema "acertar" do banco;
 //  - a navegação interna usa um roteador em memória: as rotas do módulo não mexem na URL do sistema
 //    (que navega por abas) e a última página visitada é lembrada durante a sessão do navegador.
-import { lazy, useEffect } from 'react'
+import { lazy, useEffect, type ComponentType } from 'react'
 import { MemoryRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import AcertarShell from './components/layout/AcertarShell'
 import { ConfirmProvider } from './components/ui/Confirm'
@@ -14,19 +14,63 @@ import { setUnauthorizedHandler } from './lib/api'
 import { disposePortalRoot } from './lib/portal'
 import { ThemeProvider } from './lib/theme'
 
-const Home = lazy(() => import('./pages/Home'))
-const Dashboard = lazy(() => import('./pages/Dashboard'))
-const Painel = lazy(() => import('./pages/Painel'))
-const Avaliacao = lazy(() => import('./pages/Avaliacao'))
-const Controles = lazy(() => import('./pages/Controles'))
-const Relatorio = lazy(() => import('./pages/Relatorio'))
-const Solicitacoes = lazy(() => import('./pages/Solicitacoes'))
-const Evidencias = lazy(() => import('./pages/Evidencias'))
-const DashAutodiagnostico = lazy(() => import('./pages/DashAutodiagnostico'))
-const DashCTDetalhado = lazy(() => import('./pages/DashCTDetalhado'))
-const Cadastros = lazy(() => import('./pages/Cadastros'))
-const Documentos = lazy(() => import('./pages/Documentos'))
-const Indicadores = lazy(() => import('./pages/Indicadores'))
+const RELOAD_GUARD_KEY = 'acertar_chunk_reload'
+
+function lazyWithRetry<T extends ComponentType<any>>(
+  factory: () => Promise<{ default: T }>,
+) {
+  return lazy(async () => {
+    let lastError: unknown
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const mod = await factory()
+        try {
+          sessionStorage.removeItem(RELOAD_GUARD_KEY)
+        } catch {
+          /* ignore */
+        }
+        return mod
+      } catch (err) {
+        lastError = err
+        if (attempt === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 400))
+        }
+      }
+    }
+    const msg = lastError instanceof Error ? lastError.message : String(lastError || '')
+    const isChunkFetchError =
+      msg.includes('Failed to fetch dynamically imported module') ||
+      msg.includes('Importing a module script failed') ||
+      msg.includes('error loading dynamically imported module')
+    if (isChunkFetchError && typeof window !== 'undefined') {
+      try {
+        const alreadyReloaded = sessionStorage.getItem(RELOAD_GUARD_KEY)
+        if (!alreadyReloaded) {
+          sessionStorage.setItem(RELOAD_GUARD_KEY, String(Date.now()))
+          window.location.reload()
+          return new Promise<{ default: T }>(() => {})
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+    throw lastError
+  })
+}
+
+const Home = lazyWithRetry(() => import('./pages/Home'))
+const Dashboard = lazyWithRetry(() => import('./pages/Dashboard'))
+const Painel = lazyWithRetry(() => import('./pages/Painel'))
+const Avaliacao = lazyWithRetry(() => import('./pages/Avaliacao'))
+const Controles = lazyWithRetry(() => import('./pages/Controles'))
+const Relatorio = lazyWithRetry(() => import('./pages/Relatorio'))
+const Solicitacoes = lazyWithRetry(() => import('./pages/Solicitacoes'))
+const Evidencias = lazyWithRetry(() => import('./pages/Evidencias'))
+const DashAutodiagnostico = lazyWithRetry(() => import('./pages/DashAutodiagnostico'))
+const DashCTDetalhado = lazyWithRetry(() => import('./pages/DashCTDetalhado'))
+const Cadastros = lazyWithRetry(() => import('./pages/Cadastros'))
+const Documentos = lazyWithRetry(() => import('./pages/Documentos'))
+const Indicadores = lazyWithRetry(() => import('./pages/Indicadores'))
 
 const ROTA_KEY = 'acertar_rota'
 const ROTAS = [

@@ -22,6 +22,8 @@ export const INITIAL_PANEL_ACCESS_MAP: Record<string, boolean> = {
   reg_painel: true,            // Painel de Resoluções / Estoque Regulatório
   reg_agenda_painel: true,     // Painel da Agenda Regulatória
   reg_subsidios_painel: true,  // Painel de Participação Social
+  reg_pdi_painel: true,        // Painel PDI Adasa/Caesb
+  reg_guardiao_painel: true,   // Painel Prêmio Guardião da Água
   pub_painel: true,            // Painel de Publicações
   planning: false,             // Plano de Atividades
   analyze: false,              // Balanço Hídrico
@@ -75,6 +77,22 @@ export const PANEL_METADATA_LIST: Array<{
     shortName: 'Participação Social',
     publicParam: 'reg_subsidios_painel',
     description: 'Consultas públicas, tomadas de subsídios, audiências e análise de contribuições.',
+    category: 'Regulação',
+  },
+  {
+    id: 'reg_pdi_painel',
+    name: 'Painel PDI Adasa/Caesb',
+    shortName: 'PDI Adasa/Caesb',
+    publicParam: 'reg_pdi_painel',
+    description: 'Panorama executivo de investimentos, ciclos, parceiros e execução dos projetos do Programa PDI.',
+    category: 'Regulação',
+  },
+  {
+    id: 'reg_guardiao_painel',
+    name: 'Painel Prêmio Guardião da Água',
+    shortName: 'Guardião da Água',
+    publicParam: 'reg_guardiao_painel',
+    description: 'Panorama executivo das edificações premiadas, fontes alternativas, usos não potáveis e acervo fotográfico.',
     category: 'Regulação',
   },
   {

@@ -443,6 +443,10 @@ export function UserManagementTab({ initialTab = "users" }: UserManagementTabPro
       modules: ['reg_subsidios', 'reg_subsidios_painel', 'reg_subsidios_portal', 'reg_subsidios_oral', 'reg_subsidios_analise', 'reg_subsidios_minuta']
     },
     {
+      category: 'Projetos Especiais',
+      modules: ['reg_pdi', 'reg_pdi_painel', 'reg_guardiao', 'reg_guardiao_painel']
+    },
+    {
       category: 'Publicações',
       modules: ['pub_cadastro', 'pub_painel']
     },
@@ -489,6 +493,10 @@ export function UserManagementTab({ initialTab = "users" }: UserManagementTabPro
     reg_subsidios_oral: 'Manifestação Oral e Presencial (Audiência / Ofício)',
     reg_subsidios_analise: 'Análise Técnica de Contribuições',
     reg_subsidios_minuta: 'Minuta Consolidada da Norma',
+    reg_pdi: 'Gerenciar PDI Adasa/Caesb',
+    reg_pdi_painel: 'Painel PDI Adasa/Caesb',
+    reg_guardiao: 'Gerenciar Prêmio Guardião da Água',
+    reg_guardiao_painel: 'Painel Prêmio Guardião da Água',
     pub_cadastro: 'Cadastrar Publicações',
     pub_painel: 'Painel de Publicações',
     fisc_operational: 'Painel de Fiscalização',

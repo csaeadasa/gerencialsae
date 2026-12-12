@@ -77,7 +77,9 @@ import {
   Sun,
   Moon,
   Presentation,
-  BadgeCheck
+  BadgeCheck,
+  FlaskConical,
+  Award
 } from "lucide-react";
 import {
   LineChart,
@@ -143,8 +145,12 @@ import { NeonDatabaseConnectionTab } from "./components/NeonDatabaseConnectionTa
 
 import { enrichTasksWithStageDates } from "./utils/stageDatesGenerator";
 
-// Módulo Acertar (Fiscalização): carregado sob demanda, só quando a aba é aberta
-const AcertarModule = React.lazy(() => import("./modules/acertar"));
+// Módulo Acertar (Fiscalização)
+import AcertarModule from "./modules/acertar";
+import { PdiProjectsTab } from "./components/PdiProjectsTab";
+import { PdiDashboardTab } from "./components/PdiDashboardTab";
+import { GuardiaoAguaTab } from "./components/GuardiaoAguaTab";
+import { GuardiaoDashboardTab } from "./components/GuardiaoDashboardTab";
 
 type AppTabId =
   | "home"
@@ -164,6 +170,10 @@ type AppTabId =
   | "reg_subsidios_painel"
   | "reg_painel"
   | "reg_agenda_painel"
+  | "reg_pdi"
+  | "reg_pdi_painel"
+  | "reg_guardiao"
+  | "reg_guardiao_painel"
   | "pub_cadastro"
   | "pub_painel"
   | "fisc_operational"
@@ -196,6 +206,16 @@ const DEEP_LINK_TAB_ALIASES: Record<string, AppTabId> = {
   "participacao-social": "reg_subsidios",
   "participacao_social": "reg_subsidios",
   reg_subsidios_painel: "reg_subsidios_painel",
+  reg_pdi: "reg_pdi",
+  "pdi": "reg_pdi",
+  reg_pdi_painel: "reg_pdi_painel",
+  "painel-pdi": "reg_pdi_painel",
+  reg_guardiao: "reg_guardiao",
+  "guardiao": "reg_guardiao",
+  "guardiao-da-agua": "reg_guardiao",
+  reg_guardiao_painel: "reg_guardiao_painel",
+  "painel-guardiao": "reg_guardiao_painel",
+  "painel-guardiao-da-agua": "reg_guardiao_painel",
   pub_cadastro: "pub_cadastro",
   pub_painel: "pub_painel",
   fisc_operational: "fisc_operational",
@@ -212,6 +232,10 @@ const DEEP_LINK_TAB_LABELS: Partial<Record<AppTabId, string>> = {
   reg_painel: "Painel de Resoluções",
   reg_agenda: "Agenda Regulatória",
   reg_agenda_painel: "Painel da Agenda Regulatória",
+  reg_pdi: "Gerenciar PDI Adasa/Caesb",
+  reg_pdi_painel: "Painel PDI Adasa/Caesb",
+  reg_guardiao: "Gerenciar Prêmio Guardião da Água",
+  reg_guardiao_painel: "Painel Prêmio Guardião da Água",
   planning: "Plano de Atividades",
   pub_cadastro: "Gerenciar Publicações",
   pub_painel: "Painel de Publicações",
@@ -1017,7 +1041,11 @@ export default function App() {
       targetTab === "reg_cadastro" ||
       targetTab === "reg_painel" ||
       targetTab === "reg_agenda" ||
-      targetTab === "reg_agenda_painel"
+      targetTab === "reg_agenda_painel" ||
+      targetTab === "reg_pdi" ||
+      targetTab === "reg_pdi_painel" ||
+      targetTab === "reg_guardiao" ||
+      targetTab === "reg_guardiao_painel"
     ) {
       setExpandedSidebarSections((prev) => ({ ...prev, regulation: true }));
     } else if (targetTab === "pub_cadastro" || targetTab === "pub_painel") {
@@ -1116,7 +1144,11 @@ export default function App() {
       activeTab === "reg_cadastro" ||
       activeTab === "reg_painel" ||
       activeTab === "reg_agenda" ||
-      activeTab === "reg_agenda_painel"
+      activeTab === "reg_agenda_painel" ||
+      activeTab === "reg_pdi" ||
+      activeTab === "reg_pdi_painel" ||
+      activeTab === "reg_guardiao" ||
+      activeTab === "reg_guardiao_painel"
     ) {
       setExpandedSidebarSections((prev) => ({ ...prev, regulation: true }));
     }
@@ -4298,7 +4330,11 @@ const renderSupplyTable = () => {
               target === "reg_cadastro" ||
               target === "reg_painel" ||
               target === "reg_agenda" ||
-              target === "reg_agenda_painel"
+              target === "reg_agenda_painel" ||
+              target === "reg_pdi" ||
+              target === "reg_pdi_painel" ||
+              target === "reg_guardiao" ||
+              target === "reg_guardiao_painel"
             ) {
               setExpandedSidebarSections((prev) => ({ ...prev, regulation: true }));
             }
@@ -4325,6 +4361,10 @@ const renderSupplyTable = () => {
       publicTabTitle = "Painel da Agenda Regulatória • ADASA";
     } else if (publicTabName === "reg_subsidios_painel" || publicTabName === "subsidios" || publicTabName === "participacao") {
       publicTabTitle = "Painel de Participação Social • ADASA";
+    } else if (publicTabName === "reg_pdi_painel" || publicTabName === "pdi") {
+      publicTabTitle = "Painel PDI Adasa/Caesb • ADASA";
+    } else if (publicTabName === "reg_guardiao_painel" || publicTabName === "guardiao") {
+      publicTabTitle = "Painel Prêmio Guardião da Água • ADASA";
     } else {
       publicTabTitle = "Painéis Públicos • ADASA";
     }
@@ -4525,6 +4565,36 @@ const renderSupplyTable = () => {
                     </button>
                   </div>
                   <TomadaSubsidiosModule view="painel" showToast={showToast} currentUser={currentUser} />
+                </div>
+              ) : publicTabName === "reg_pdi_painel" || publicTabName === "pdi" ? (
+                <div className="space-y-6">
+                  <div className="flex items-center gap-2 mb-4">
+                    <button
+                      onClick={() => {
+                        window.location.hash = "#public-publico_hub";
+                        setPublicTabName("publico_hub");
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 text-xs font-bold text-slate-700 shadow-sm transition-all"
+                    >
+                      ← Voltar para Painéis Públicos
+                    </button>
+                  </div>
+                  <PdiDashboardTab showToast={showToast} canManagePdi={false} />
+                </div>
+              ) : publicTabName === "reg_guardiao_painel" || publicTabName === "guardiao" ? (
+                <div className="space-y-6">
+                  <div className="flex items-center gap-2 mb-4">
+                    <button
+                      onClick={() => {
+                        window.location.hash = "#public-publico_hub";
+                        setPublicTabName("publico_hub");
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 text-xs font-bold text-slate-700 shadow-sm transition-all"
+                    >
+                      ← Voltar para Painéis Públicos
+                    </button>
+                  </div>
+                  <GuardiaoDashboardTab showToast={showToast} canManageGuardiao={false} />
                 </div>
               ) : publicTabName === "analyze" || publicTabName === "balanco" ? (
                 <div className="space-y-6">
@@ -5442,6 +5512,67 @@ const renderSupplyTable = () => {
                           </button>
                         )}
                       </div>
+
+                      {/* Subsection: PROJETOS ESPECIAIS */}
+                      {(checkPermission("reg_pdi", "view") || checkPermission("reg_pdi_painel", "view") || checkPermission("reg_guardiao", "view") || checkPermission("reg_guardiao_painel", "view")) && (
+                        <div className="space-y-1">
+                          <h5 className="text-[10px] font-bold text-white/40 uppercase tracking-wider mb-1 flex items-center gap-1 px-1">
+                            <FlaskConical size={12} /> PROJETOS ESPECIAIS
+                          </h5>
+                          {checkPermission("reg_pdi", "view") && (
+                            <button
+                              onClick={() => {
+                                setIsMyTasksSelected(false);
+                                setIsMobileMenuOpen(false);
+                                handleTabChange("reg_pdi");
+                              }}
+                              className={cn("w-full text-left justify-start px-4 py-2 rounded-xl flex items-center gap-3 transition-all text-xs font-semibold", activeTab === "reg_pdi" ? "bg-white text-adasa-dark shadow-lg font-bold" : "text-white/85 hover:bg-white/5")}
+                            >
+                              <FlaskConical size={18} className={activeTab === "reg_pdi" ? "text-adasa-mid" : "text-white/50"} />
+                              Gerenciar PDI Adasa/Caesb
+                            </button>
+                          )}
+                          {checkPermission("reg_pdi_painel", "view") && (
+                            <button
+                              onClick={() => {
+                                setIsMyTasksSelected(false);
+                                setIsMobileMenuOpen(false);
+                                handleTabChange("reg_pdi_painel");
+                              }}
+                              className={cn("w-full text-left justify-start px-4 py-2 rounded-xl flex items-center gap-3 transition-all text-xs font-semibold", activeTab === "reg_pdi_painel" ? "bg-white text-adasa-dark shadow-lg font-bold" : "text-white/85 hover:bg-white/5")}
+                            >
+                              <BarChart3 size={18} className={activeTab === "reg_pdi_painel" ? "text-adasa-mid" : "text-white/50"} />
+                              Painel PDI Adasa/Caesb
+                            </button>
+                          )}
+                          {checkPermission("reg_guardiao", "view") && (
+                            <button
+                              onClick={() => {
+                                setIsMyTasksSelected(false);
+                                setIsMobileMenuOpen(false);
+                                handleTabChange("reg_guardiao");
+                              }}
+                              className={cn("w-full text-left justify-start px-4 py-2 rounded-xl flex items-center gap-3 transition-all text-xs font-semibold", activeTab === "reg_guardiao" ? "bg-white text-adasa-dark shadow-lg font-bold" : "text-white/85 hover:bg-white/5")}
+                            >
+                              <Award size={18} className={activeTab === "reg_guardiao" ? "text-adasa-mid" : "text-white/50"} />
+                              Gerenciar Prêmio Guardião da Água
+                            </button>
+                          )}
+                          {checkPermission("reg_guardiao_painel", "view") && (
+                            <button
+                              onClick={() => {
+                                setIsMyTasksSelected(false);
+                                setIsMobileMenuOpen(false);
+                                handleTabChange("reg_guardiao_painel");
+                              }}
+                              className={cn("w-full text-left justify-start px-4 py-2 rounded-xl flex items-center gap-3 transition-all text-xs font-semibold", activeTab === "reg_guardiao_painel" ? "bg-white text-adasa-dark shadow-lg font-bold" : "text-white/85 hover:bg-white/5")}
+                            >
+                              <BarChart3 size={18} className={activeTab === "reg_guardiao_painel" ? "text-adasa-mid" : "text-white/50"} />
+                              Painel Prêmio Guardião da Água
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </motion.div>
                   )}
                 </AnimatePresence>
@@ -6401,6 +6532,113 @@ const renderSupplyTable = () => {
                       </button>
                     )}
                   </div>
+
+                  {/* Subsection: PROJETOS ESPECIAIS */}
+                  {(checkPermission("reg_pdi", "view") || checkPermission("reg_pdi_painel", "view") || checkPermission("reg_guardiao", "view") || checkPermission("reg_guardiao_painel", "view")) && (
+                    <div className="space-y-1 pt-1">
+                      {!isSidebarCollapsed && (
+                        <h5 className="text-[9px] font-bold text-white/40 uppercase tracking-wider mb-1 flex items-center gap-1 px-1.5">
+                          <FlaskConical size={10} /> PROJETOS ESPECIAIS
+                        </h5>
+                      )}
+                      {checkPermission("reg_pdi", "view") && (
+                        <button
+                          title={isSidebarCollapsed ? "Gerenciar PDI Adasa/Caesb" : undefined}
+                          onClick={() => {
+                            setIsMyTasksSelected(false);
+                            handleTabChange("reg_pdi");
+                          }}
+                          className={cn(
+                            "w-full text-left justify-start px-4 py-2 rounded-xl flex items-center gap-3 transition-all duration-200 group text-xs font-semibold cursor-pointer",
+                            activeTab === "reg_pdi"
+                              ? "bg-white/15 text-white shadow-lg border border-white/10 border-l-4 border-l-adasa-light pl-3"
+                              : "text-white/60 hover:text-white hover:bg-white/5 hover:translate-x-0.5",
+                          )}
+                        >
+                          <FlaskConical
+                            size={16}
+                            className={cn(
+                              "flex-shrink-0 transition-colors",
+                              activeTab === "reg_pdi" ? "text-adasa-light" : "text-white/40 group-hover:text-white/60",
+                            )}
+                          />
+                          {!isSidebarCollapsed && <span className="hidden md:inline">Gerenciar PDI Adasa/Caesb</span>}
+                        </button>
+                      )}
+                      {checkPermission("reg_pdi_painel", "view") && (
+                        <button
+                          title={isSidebarCollapsed ? "Painel PDI Adasa/Caesb" : undefined}
+                          onClick={() => {
+                            setIsMyTasksSelected(false);
+                            handleTabChange("reg_pdi_painel");
+                          }}
+                          className={cn(
+                            "w-full text-left justify-start px-4 py-2 rounded-xl flex items-center gap-3 transition-all duration-200 group text-xs font-semibold cursor-pointer",
+                            activeTab === "reg_pdi_painel"
+                              ? "bg-white/15 text-white shadow-lg border border-white/10 border-l-4 border-l-adasa-light pl-3"
+                              : "text-white/60 hover:text-white hover:bg-white/5 hover:translate-x-0.5",
+                          )}
+                        >
+                          <BarChart3
+                            size={16}
+                            className={cn(
+                              "flex-shrink-0 transition-colors",
+                              activeTab === "reg_pdi_painel" ? "text-adasa-light" : "text-white/40 group-hover:text-white/60",
+                            )}
+                          />
+                          {!isSidebarCollapsed && <span className="hidden md:inline">Painel PDI Adasa/Caesb</span>}
+                        </button>
+                      )}
+                      {checkPermission("reg_guardiao", "view") && (
+                        <button
+                          title={isSidebarCollapsed ? "Gerenciar Prêmio Guardião da Água" : undefined}
+                          onClick={() => {
+                            setIsMyTasksSelected(false);
+                            handleTabChange("reg_guardiao");
+                          }}
+                          className={cn(
+                            "w-full text-left justify-start px-4 py-2 rounded-xl flex items-center gap-3 transition-all duration-200 group text-xs font-semibold cursor-pointer",
+                            activeTab === "reg_guardiao"
+                              ? "bg-white/15 text-white shadow-lg border border-white/10 border-l-4 border-l-adasa-light pl-3"
+                              : "text-white/60 hover:text-white hover:bg-white/5 hover:translate-x-0.5",
+                          )}
+                        >
+                          <Award
+                            size={16}
+                            className={cn(
+                              "flex-shrink-0 transition-colors",
+                              activeTab === "reg_guardiao" ? "text-adasa-light" : "text-white/40 group-hover:text-white/60",
+                            )}
+                          />
+                          {!isSidebarCollapsed && <span className="hidden md:inline">Gerenciar Prêmio Guardião da Água</span>}
+                        </button>
+                      )}
+                      {checkPermission("reg_guardiao_painel", "view") && (
+                        <button
+                          title={isSidebarCollapsed ? "Painel Prêmio Guardião da Água" : undefined}
+                          onClick={() => {
+                            setIsMyTasksSelected(false);
+                            handleTabChange("reg_guardiao_painel");
+                          }}
+                          className={cn(
+                            "w-full text-left justify-start px-4 py-2 rounded-xl flex items-center gap-3 transition-all duration-200 group text-xs font-semibold cursor-pointer",
+                            activeTab === "reg_guardiao_painel"
+                              ? "bg-white/15 text-white shadow-lg border border-white/10 border-l-4 border-l-adasa-light pl-3"
+                              : "text-white/60 hover:text-white hover:bg-white/5 hover:translate-x-0.5",
+                          )}
+                        >
+                          <BarChart3
+                            size={16}
+                            className={cn(
+                              "flex-shrink-0 transition-colors",
+                              activeTab === "reg_guardiao_painel" ? "text-adasa-light" : "text-white/40 group-hover:text-white/60",
+                            )}
+                          />
+                          {!isSidebarCollapsed && <span className="hidden md:inline">Painel Prêmio Guardião da Água</span>}
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </motion.div>
               )}
             </AnimatePresence>
@@ -6870,7 +7108,7 @@ const renderSupplyTable = () => {
                      activePlanningSubTab === "responsibles" ? "Gerenciar Responsáveis" :
                      activePlanningSubTab === "models" ? "Gerenciar Modelos de Atividades" :
                      activePlanningSubTab === "radar" ? "Radar de Atividades" : "Importar Atividades")
-                  : activeTab === "reg_cadastro" ? "Gerenciar Resoluções" : activeTab === "reg_agenda" ? "Agenda Regulatória" : activeTab === "reg_subsidios" ? "Gerenciar Participação Social" : activeTab === "reg_subsidios_painel" ? "Painel Participação Social" : activeTab === "reg_painel" ? "Painel Estratégico de Resoluções" : activeTab === "reg_agenda_painel" ? "Painel da Agenda Regulatória" : activeTab === "pub_cadastro" ? "Gerenciar Publicações" : activeTab === "pub_painel" ? "Painel de Publicações" : activeTab === "fisc_operational" ? "Painel de Fiscalização" : activeTab === "recurso_painel" ? "Painel de Qualidade do Atendimento" : activeTab === "fisc_acertar" ? "Acertar — Auditoria e Certificação do SNIS" : "Gerenciar Balanço Hídrico"}
+                  : activeTab === "reg_cadastro" ? "Gerenciar Resoluções" : activeTab === "reg_agenda" ? "Agenda Regulatória" : activeTab === "reg_subsidios" ? "Gerenciar Participação Social" : activeTab === "reg_subsidios_painel" ? "Painel Participação Social" : activeTab === "reg_painel" ? "Painel Estratégico de Resoluções" : activeTab === "reg_agenda_painel" ? "Painel da Agenda Regulatória" : activeTab === "reg_pdi" ? "Gerenciar PDI Adasa/Caesb" : activeTab === "reg_pdi_painel" ? "Painel PDI Adasa/Caesb" : activeTab === "reg_guardiao" ? "Gerenciar Prêmio Guardião da Água" : activeTab === "reg_guardiao_painel" ? "Painel Prêmio Guardião da Água" : activeTab === "pub_cadastro" ? "Gerenciar Publicações" : activeTab === "pub_painel" ? "Painel de Publicações" : activeTab === "fisc_operational" ? "Painel de Fiscalização" : activeTab === "recurso_painel" ? "Painel de Qualidade do Atendimento" : activeTab === "fisc_acertar" ? "Acertar — Auditoria e Certificação do SNIS" : "Gerenciar Balanço Hídrico"}
               </h1>
 
               {/* Botão interativo para Tornar Painel Público / Tornar Painel Privado e Copiar Link no Título do Painel */}
@@ -6881,6 +7119,8 @@ const renderSupplyTable = () => {
                   activeTab === "reg_painel" ? "reg_painel" :
                   activeTab === "reg_agenda_painel" ? "reg_agenda_painel" :
                   activeTab === "reg_subsidios_painel" ? "reg_subsidios_painel" :
+                  activeTab === "reg_pdi_painel" ? "reg_pdi_painel" :
+                  activeTab === "reg_guardiao_painel" ? "reg_guardiao_painel" :
                   activeTab === "analyze" ? "analyze" :
                   activeTab === "fisc_operational" ? "fisc_operational" :
                   activeTab === "recurso_painel" ? "recurso_painel" :
@@ -6892,6 +7132,8 @@ const renderSupplyTable = () => {
                   currentPanelId === "reg_painel" ? "Painel de Resoluções" :
                   currentPanelId === "reg_agenda_painel" ? "Painel da Agenda Regulatória" :
                   currentPanelId === "reg_subsidios_painel" ? "Painel de Participação Social" :
+                  currentPanelId === "reg_pdi_painel" ? "Painel PDI Adasa/Caesb" :
+                  currentPanelId === "reg_guardiao_painel" ? "Painel Prêmio Guardião da Água" :
                   currentPanelId === "analyze" ? "Painel do Balanço Hídrico" :
                   currentPanelId === "fisc_operational" ? "Painel de Fiscalização" :
                   currentPanelId === "recurso_painel" ? "Painel de Qualidade do Atendimento" :
@@ -6928,7 +7170,7 @@ const renderSupplyTable = () => {
                             ? "Gerencie e alterne em tempo real a conexão PostgreSQL do aplicativo entre os ambientes de Desenvolvimento e Produção no Neon."
                           : activeTab === "planning"
                             ? (isMyTasksSelected ? "Gerencie e acompanhe as atividades atribuídas diretamente ao seu usuário." : "Gerencie o cronograma consolidado, planos, áreas e status de execução.")
-                            : activeTab === "reg_cadastro" ? "Gestão do acervo de normas, atos legais e resoluções aplicados à regulação do saneamento básico e recursos hídricos." : activeTab === "reg_agenda" ? "Cadastro e acompanhamento de metas, temas e ações da agenda regulatória." : activeTab === "reg_subsidios" ? "Módulo de participação social e recebimento de contribuições para normas e resoluções." : activeTab === "reg_subsidios_painel" ? "Acompanhamento gerencial das ações de participação social, consultas públicas e tomadas de subsídios." : activeTab === "reg_painel" ? "Estoque Regulatório da Superintendência de Abastecimento de Água e Esgoto" : activeTab === "reg_agenda_painel" ? "Acompanhamento estratégico, metas, indicadores gráficos e percentual de entregas dos itens da Agenda Regulatória." : activeTab === "pub_cadastro" ? "Gestão do acervo bibliográfico, relatórios anuais de atividades, boletins informativos e artigos de pesquisa científica." : activeTab === "pub_painel" ? "Painel analítico gráfico de publicações, volumes históricos, distribuição de documentos e filtro do acervo próximo." : activeTab === "fisc_operational" ? "Painel estratégico de monitoramento das ações de fiscalização, constatações, não conformidades e termos emitidos." : activeTab === "recurso_painel" ? "Painel estratégico de acompanhamento de demandas de ouvidoria, prazos, andamento e penalidades aplicadas." : activeTab === "fisc_acertar" ? "Metodologia Acertar: auditorias, avaliação de confiança e exatidão, testes de controle, evidências e acervo de dados do prestador." : "Gerencie os balanços hídricos e cadastre novas informações."}
+                            : activeTab === "reg_cadastro" ? "Gestão do acervo de normas, atos legais e resoluções aplicados à regulação do saneamento básico e recursos hídricos." : activeTab === "reg_agenda" ? "Cadastro e acompanhamento de metas, temas e ações da agenda regulatória." : activeTab === "reg_subsidios" ? "Módulo de participação social e recebimento de contribuições para normas e resoluções." : activeTab === "reg_subsidios_painel" ? "Acompanhamento gerencial das ações de participação social, consultas públicas e tomadas de subsídios." : activeTab === "reg_painel" ? "Estoque Regulatório da Superintendência de Abastecimento de Água e Esgoto" : activeTab === "reg_agenda_painel" ? "Acompanhamento estratégico, metas, indicadores gráficos e percentual de entregas dos itens da Agenda Regulatória." : activeTab === "reg_pdi" ? "Cadastro e gestão dos projetos, ciclos, recursos de gerenciamento, equipe técnica e documentos do Programa PDI Adasa/Caesb." : activeTab === "reg_pdi_painel" ? "Panorama executivo dos investimentos, ciclos, parceiros e execução física dos projetos do Programa PDI Adasa/Caesb." : activeTab === "reg_guardiao" ? "Cadastro de instituições premiadas, sistemas de fontes alternativas, usos não potáveis, galeria de imagens e empresas responsáveis pelo Prêmio Guardião da Água." : activeTab === "reg_guardiao_painel" ? "Panorama executivo das edificações premiadas, fontes alternativas, usos não potáveis e acervo fotográfico do Prêmio Guardião da Água." : activeTab === "pub_cadastro" ? "Gestão do acervo bibliográfico, relatórios anuais de atividades, boletins informativos e artigos de pesquisa científica." : activeTab === "pub_painel" ? "Painel analítico gráfico de publicações, volumes históricos, distribuição de documentos e filtro do acervo próximo." : activeTab === "fisc_operational" ? "Painel estratégico de monitoramento das ações de fiscalização, constatações, não conformidades e termos emitidos." : activeTab === "recurso_painel" ? "Painel estratégico de acompanhamento de demandas de ouvidoria, prazos, andamento e penalidades aplicadas." : activeTab === "fisc_acertar" ? "Metodologia Acertar: auditorias, avaliação de confiança e exatidão, testes de controle, evidências e acervo de dados do prestador." : "Gerencie os balanços hídricos e cadastre novas informações."}
               </p>
             )}
           </div>
@@ -7074,6 +7316,10 @@ const renderSupplyTable = () => {
             activeTab === "reg_agenda_painel" ? "Painel da Agenda Regulatória" :
             activeTab === "reg_subsidios" ? "Gerenciar Participação Social" :
             activeTab === "reg_subsidios_painel" ? "Painel de Participação Social" :
+            activeTab === "reg_pdi" ? "Gerenciar PDI Adasa/Caesb" :
+            activeTab === "reg_pdi_painel" ? "Painel PDI Adasa/Caesb" :
+            activeTab === "reg_guardiao" ? "Gerenciar Prêmio Guardião da Água" :
+            activeTab === "reg_guardiao_painel" ? "Painel Prêmio Guardião da Água" :
             activeTab === "pub_cadastro" ? "Gerenciar Publicações" :
             activeTab === "pub_painel" ? "Painel de Publicações" :
             activeTab === "fisc_operational" ? "Painel de Fiscalização" :
@@ -10986,6 +11232,66 @@ const renderSupplyTable = () => {
               className="w-full"
             >
               <RegulatoryAgendaModule view="painel" showToast={showToast} />
+            </motion.div>
+            </RequirePermission>
+          ) : activeTab === "reg_pdi" ? (
+            <RequirePermission moduleId="reg_pdi" action="view" fallback={<div className="p-8 text-center text-slate-500">Acesso negado.</div>}>
+            <motion.div
+              key="reg_pdi"
+              initial={{ opacity: 0, scale: 0.98 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.98 }}
+              transition={{ duration: 0.3, ease: "easeOut" }}
+              className="w-full"
+            >
+              <PdiProjectsTab showToast={showToast} currentUser={currentUser} />
+            </motion.div>
+            </RequirePermission>
+          ) : activeTab === "reg_pdi_painel" ? (
+            <RequirePermission moduleId="reg_pdi_painel" action="view" fallback={<div className="p-8 text-center text-slate-500">Acesso negado.</div>}>
+            <motion.div
+              key="reg_pdi_painel"
+              initial={{ opacity: 0, scale: 0.98 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.98 }}
+              transition={{ duration: 0.3, ease: "easeOut" }}
+              className="w-full"
+            >
+              <PdiDashboardTab
+                showToast={showToast}
+                canManagePdi={checkPermission("reg_pdi", "view")}
+                onOpenManagePdi={() => handleTabChange("reg_pdi")}
+              />
+            </motion.div>
+            </RequirePermission>
+          ) : activeTab === "reg_guardiao" ? (
+            <RequirePermission moduleId="reg_guardiao" action="view" fallback={<div className="p-8 text-center text-slate-500">Acesso negado.</div>}>
+            <motion.div
+              key="reg_guardiao"
+              initial={{ opacity: 0, scale: 0.98 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.98 }}
+              transition={{ duration: 0.3, ease: "easeOut" }}
+              className="w-full"
+            >
+              <GuardiaoAguaTab showToast={showToast} currentUser={currentUser} />
+            </motion.div>
+            </RequirePermission>
+          ) : activeTab === "reg_guardiao_painel" ? (
+            <RequirePermission moduleId="reg_guardiao_painel" action="view" fallback={<div className="p-8 text-center text-slate-500">Acesso negado.</div>}>
+            <motion.div
+              key="reg_guardiao_painel"
+              initial={{ opacity: 0, scale: 0.98 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.98 }}
+              transition={{ duration: 0.3, ease: "easeOut" }}
+              className="w-full"
+            >
+              <GuardiaoDashboardTab
+                showToast={showToast}
+                canManageGuardiao={checkPermission("reg_guardiao", "view")}
+                onOpenManageGuardiao={() => handleTabChange("reg_guardiao")}
+              />
             </motion.div>
             </RequirePermission>
           ) : activeTab === "pub_cadastro" ? (

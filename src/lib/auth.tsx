@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
 import { AppUser, UserRole, ModuleId, ActionType, Department } from '../types';
 
 export const DEFAULT_ROLES: UserRole[] = [
@@ -35,6 +35,10 @@ export const DEFAULT_ROLES: UserRole[] = [
       { moduleId: 'reg_subsidios_oral', actions: ['view', 'create', 'edit', 'delete'] },
       { moduleId: 'reg_subsidios_analise', actions: ['view', 'create', 'edit', 'delete'] },
       { moduleId: 'reg_subsidios_minuta', actions: ['view', 'create', 'edit', 'delete'] },
+      { moduleId: 'reg_pdi', actions: ['view', 'create', 'edit', 'delete'] },
+      { moduleId: 'reg_pdi_painel', actions: ['view'] },
+      { moduleId: 'reg_guardiao', actions: ['view', 'create', 'edit', 'delete'] },
+      { moduleId: 'reg_guardiao_painel', actions: ['view'] },
       { moduleId: 'pub_cadastro', actions: ['view', 'create', 'edit', 'delete'] },
       { moduleId: 'pub_painel', actions: ['view'] },
       { moduleId: 'dashboard', actions: ['view'] },
@@ -80,6 +84,10 @@ export const DEFAULT_ROLES: UserRole[] = [
       { moduleId: 'reg_subsidios_oral', actions: ['view', 'create', 'edit'] },
       { moduleId: 'reg_subsidios_analise', actions: ['view', 'create', 'edit'] },
       { moduleId: 'reg_subsidios_minuta', actions: ['view', 'create', 'edit'] },
+      { moduleId: 'reg_pdi', actions: ['view', 'create', 'edit'] },
+      { moduleId: 'reg_pdi_painel', actions: ['view'] },
+      { moduleId: 'reg_guardiao', actions: ['view', 'create', 'edit'] },
+      { moduleId: 'reg_guardiao_painel', actions: ['view'] },
       { moduleId: 'pub_cadastro', actions: ['view', 'create', 'edit'] },
       { moduleId: 'pub_painel', actions: ['view'] },
       { moduleId: 'dashboard', actions: ['view'] },
@@ -125,6 +133,10 @@ export const DEFAULT_ROLES: UserRole[] = [
       { moduleId: 'reg_subsidios_oral', actions: ['view', 'create', 'edit'] },
       { moduleId: 'reg_subsidios_analise', actions: ['view', 'create', 'edit'] },
       { moduleId: 'reg_subsidios_minuta', actions: ['view', 'create', 'edit'] },
+      { moduleId: 'reg_pdi', actions: ['view', 'create', 'edit'] },
+      { moduleId: 'reg_pdi_painel', actions: ['view'] },
+      { moduleId: 'reg_guardiao', actions: ['view', 'create', 'edit'] },
+      { moduleId: 'reg_guardiao_painel', actions: ['view'] },
       { moduleId: 'pub_cadastro', actions: ['view', 'create', 'edit'] },
       { moduleId: 'pub_painel', actions: ['view'] },
       { moduleId: 'dashboard', actions: ['view'] },
@@ -178,6 +190,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
   });
   const [isSessionVerified, setIsSessionVerified] = useState<boolean>(() => !localStorage.getItem("adasa-sgi-user"));
+  const sessionGenerationRef = useRef(0);
   const [users, setUsers] = useState<AppUser[]>(DEFAULT_USERS);
   const [roles, setRoles] = useState<UserRole[]>(DEFAULT_ROLES);
   const [departments, setDepartments] = useState<Department[]>(DEFAULT_DEPARTMENTS);
@@ -232,34 +245,38 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   }, []);
 
   useEffect(() => {
-    if (!currentUser) return;
     let active = true;
+    const startedGen = sessionGenerationRef.current;
     const restoreSession = async () => {
+      const hasSavedUser = Boolean(localStorage.getItem("adasa-sgi-user"));
       try {
         const response = await fetch("/api/auth/me", { credentials: "same-origin" });
         const data = response.headers.get("content-type")?.includes("application/json") ? await response.json() : null;
-        if (!active) return;
-        if (!response.ok || !data?.success || !data.user) {
-          setCurrentUser(null);
-          localStorage.removeItem("adasa-sgi-user");
+        if (!active || sessionGenerationRef.current !== startedGen) return;
+        if (response.ok && data?.success && data.user) {
+          setCurrentUser(data.user);
+          localStorage.setItem("adasa-sgi-user", JSON.stringify(data.user));
           setIsSessionVerified(true);
+          await Promise.all([fetchRoles(), fetchDepartments(), fetchUsers()]);
           return;
         }
-        setCurrentUser(data.user);
-        localStorage.setItem("adasa-sgi-user", JSON.stringify(data.user));
-        setIsSessionVerified(true);
-        await Promise.all([fetchRoles(), fetchDepartments(), fetchUsers()]);
-      } catch {
-        if (active) {
+        if (response.status === 401 || response.status === 403 || !hasSavedUser) {
           setCurrentUser(null);
           localStorage.removeItem("adasa-sgi-user");
+        }
+        setIsSessionVerified(true);
+      } catch {
+        if (active && sessionGenerationRef.current === startedGen) {
+          if (!hasSavedUser) {
+            setCurrentUser(null);
+          }
           setIsSessionVerified(true);
         }
       }
     };
     void restoreSession();
     return () => { active = false; };
-  }, [currentUser?.id]);
+  }, []);
 
   const loginWithCredentials = async (email: string, password: string): Promise<{ success: boolean; error?: string }> => {
     try {
@@ -273,6 +290,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       if (contentType && contentType.includes("application/json")) {
         const data = await response.json();
         if (data.success && data.user) {
+          sessionGenerationRef.current += 1;
           setCurrentUser(data.user);
           localStorage.setItem("adasa-sgi-user", JSON.stringify(data.user));
           setIsSessionVerified(true);
@@ -305,6 +323,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       if (contentType && contentType.includes("application/json")) {
         const data = await response.json();
         if (data.success && data.user) {
+          sessionGenerationRef.current += 1;
           setCurrentUser(data.user);
           localStorage.setItem("adasa-sgi-user", JSON.stringify(data.user));
           setIsSessionVerified(true);
@@ -321,6 +340,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   };
 
   const logout = () => {
+    sessionGenerationRef.current += 1;
     void fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" }).catch(() => undefined);
     setCurrentUser(null);
     localStorage.removeItem("adasa-sgi-user");
@@ -349,7 +369,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       if (action === 'view') {
         const publicPanels: ModuleId[] = [
           'overview_panels', 'public_hub', 'reg_painel', 'reg_agenda_painel',
-          'reg_subsidios_painel', 'pub_painel', 'analyze', 'fisc_operational',
+          'reg_subsidios_painel', 'reg_pdi_painel', 'reg_guardiao_painel', 'pub_painel', 'analyze', 'fisc_operational',
           'recurso_painel', 'planning_dashboard', 'dashboard'
         ];
         return publicPanels.includes(moduleId);
@@ -416,6 +436,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         return true;
       }
       if (moduleId === 'reg_subsidios_painel' && (isParticipantRole || hasAction('reg_subsidios') || hasAction('reg_subsidios_portal'))) return true;
+      if (moduleId === 'reg_pdi_painel' && hasAction('reg_pdi')) return true;
+      if (moduleId === 'reg_guardiao_painel' && hasAction('reg_guardiao')) return true;
       if (moduleId === 'pub_painel' && hasAction('pub_cadastro')) return true;
       if (moduleId === 'analyze' && (hasAction('water_balances') || hasAction('explore') || hasAction('compare'))) return true;
       if (moduleId === 'overview_panels') return true;
