@@ -29,7 +29,6 @@ import {
   Mail,
   User,
   Globe,
-  ShieldCheck,
   CheckCircle2,
   SlidersHorizontal,
   Search,
@@ -66,22 +65,6 @@ const SOURCE_COLORS: Record<string, string> = {
   "Água clara": "#0EA5E9",
   "Água residuária": "#008A3F",
 };
-
-const CAESB_RA_HISTORY = [
-  { ra: "Plano Piloto", projetos: 257 },
-  { ra: "Jardim Botânico", projetos: 80 },
-  { ra: "Park Way", projetos: 66 },
-  { ra: "Lago Sul", projetos: 37 },
-  { ra: "Lago Norte", projetos: 34 },
-  { ra: "Guará", projetos: 25 },
-  { ra: "Águas Claras", projetos: 21 },
-];
-
-const CAESB_SYSTEM_TYPES = [
-  { label: "Aproveitamento de Águas Pluviais", count: 471, pct: 71.1, color: "#0284C7" },
-  { label: "Reúso de Águas Cinzas", count: 166, pct: 25.1, color: "#1A3E8A" },
-  { label: "Reúso + Águas Pluviais (Combinado)", count: 25, pct: 3.8, color: "#008A3F" },
-];
 
 const AWARD_CRITERIA = [
   {
@@ -530,8 +513,6 @@ export function GuardiaoDashboardTab({
               <span>
                 Edições {yearOptions.length > 0 ? `${yearOptions[yearOptions.length - 1]} a ${yearOptions[0]}` : "2023 a 2026"}
               </span>
-              <span aria-hidden="true" className="text-white/40">·</span>
-              <span>704 projetos não potáveis aprovados pela Caesb (2013–2025)</span>
               <span aria-hidden="true" className="text-white/40">·</span>
               <span>Superintendência de Abastecimento de Água e Esgoto (SAE)</span>
             </div>
@@ -1435,18 +1416,18 @@ export function GuardiaoDashboardTab({
         </section>
       )}
 
-      {/* 6. CRITÉRIOS DA PREMIAÇÃO & PANORAMA HISTÓRICO DF (CAESB 2013–2025) */}
+      {/* 6. CRITÉRIOS DA PREMIAÇÃO */}
       <section className="flex flex-col gap-3">
         <div className="px-1">
           <p className="text-xs font-semibold text-adasa-dark">
             Contexto Regulatório · Informativo Guardião da Água 2026
           </p>
           <h3 className="text-lg md:text-xl font-bold text-slate-900 tracking-tight">
-            Critérios de avaliação e panorama de sistemas não potáveis no Distrito Federal
+            Critérios de avaliação do Prêmio Guardião da Água
           </h3>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-6">
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
           {/* 5 Critérios da Premiação */}
           <div>
             <p className="text-sm font-bold text-slate-900 mb-5 flex items-center gap-2">
@@ -1476,125 +1457,6 @@ export function GuardiaoDashboardTab({
               })}
             </div>
           </div>
-
-          {/* Panorama Histórico Caesb (2013–2025) */}
-          <div className="pt-6 border-t border-slate-100 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-            <div className="lg:col-span-5 space-y-4">
-              <div>
-                <p className="text-xs font-semibold text-sky-700">
-                  Histórico de Projetos Aprovados pela Caesb (2013–2025)
-                </p>
-                <p className="text-3xl font-extrabold text-adasa-dark tabular-nums mt-1">
-                  704 projetos aprovados
-                </p>
-                <p className="text-xs text-slate-500 leading-relaxed mt-1">
-                  Sistemas prediais de água não potável distribuídos pelas Regiões Administrativas
-                  do Distrito Federal, com predominância de aproveitamento de águas pluviais para
-                  jardinagem, limpeza de áreas comuns e descargas sanitárias.
-                </p>
-              </div>
-
-              <div className="space-y-3 pt-2">
-                {CAESB_SYSTEM_TYPES.map((t) => (
-                  <div key={t.label} className="space-y-1">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold text-slate-700">{t.label}</span>
-                      <span className="font-bold text-slate-900 tabular-nums">
-                        {t.count} ({t.pct.toLocaleString("pt-BR")}%)
-                      </span>
-                    </div>
-                    <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
-                      <div
-                        className="h-full rounded-full"
-                        style={{ width: `${t.pct}%`, backgroundColor: t.color }}
-                      />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="lg:col-span-7">
-              <p className="text-xs font-bold text-slate-700 mb-2">
-                Regiões Administrativas (RAs) com maior número de projetos aprovados
-              </p>
-              <div className="w-full h-60">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart
-                    data={CAESB_RA_HISTORY}
-                    layout="vertical"
-                    margin={{ top: 4, right: 48, left: 8, bottom: 4 }}
-                    barCategoryGap="22%"
-                  >
-                    <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#E2E8F0" />
-                    <XAxis
-                      type="number"
-                      tick={{ fontSize: 11, fill: "#64748B" }}
-                      axisLine={{ stroke: "#CBD5E1" }}
-                      tickLine={false}
-                    />
-                    <YAxis
-                      type="category"
-                      dataKey="ra"
-                      width={118}
-                      tick={{ fontSize: 12, fill: "#1E293B", fontWeight: 600 }}
-                      axisLine={{ stroke: "#CBD5E1" }}
-                      tickLine={false}
-                    />
-                    <Tooltip
-                      cursor={{ fill: "rgba(26, 62, 138, 0.05)" }}
-                      formatter={(val: any) => [`${val} projetos`, "Aprovados (Caesb)"]}
-                      contentStyle={{
-                        borderRadius: "12px",
-                        border: "1px solid #E2E8F0",
-                        fontSize: "12px",
-                      }}
-                    />
-                    <Bar dataKey="projetos" fill="#1A3E8A" radius={[0, 6, 6, 0]} barSize={20}>
-                      <LabelList
-                        dataKey="projetos"
-                        position="right"
-                        style={{ fill: "#0F172A", fontSize: 11, fontWeight: 700 }}
-                      />
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* 7. CONTATO E REFERÊNCIA OFICIAL */}
-      <section className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-        <div className="space-y-2 max-w-2xl">
-          <p className="text-xs font-semibold text-adasa-dark">Contato e Referência Oficial</p>
-          <h4 className="text-base font-bold text-slate-900">
-            Agência Reguladora de Águas, Energia e Saneamento Básico do Distrito Federal (Adasa)
-          </h4>
-          <p className="text-xs text-slate-600">
-            Superintendência de Abastecimento de Água e Esgoto — SAE · Prêmio Guardião da Água
-          </p>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-xs text-slate-500">
-            <span className="inline-flex items-center gap-1.5 font-medium text-slate-700">
-              <ShieldCheck size={13} className="text-adasa-dark" />
-              Resolução ADASA nº 005/2022
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>Informativo Prêmio Guardião da Água 2026</span>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <a
-            href="https://www.adasa.df.gov.br"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-adasa-dark hover:bg-adasa-hover text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
-          >
-            <span>Portal Oficial da Adasa</span>
-            <ExternalLink size={14} />
-          </a>
         </div>
       </section>
 
