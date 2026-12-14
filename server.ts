@@ -1877,32 +1877,66 @@ async function runStartupMigration() {
   }
 }
 
+async function checkCoreAuthSchemaStatus(): Promise<"ready" | "needs_migration" | "db_unavailable"> {
+  try {
+    const pool = getDbPool();
+    const res = await pool.query(`
+      SELECT
+        to_regclass('public.au_users') IS NOT NULL AS has_users,
+        to_regclass('public.au_sessions') IS NOT NULL AS has_sessions,
+        to_regclass('public.au_roles') IS NOT NULL AS has_roles
+    `);
+    const row = res.rows[0];
+    return row?.has_users && row?.has_sessions && row?.has_roles ? "ready" : "needs_migration";
+  } catch (err: any) {
+    console.warn("Aviso na verificação rápida de schema:", err?.message || err);
+    return "db_unavailable";
+  }
+}
+
+let serverRoutesMounted = false;
+
 export async function startServer(isVercel = false) {
-  await runStartupMigration();
-  // Módulo PDI Adasa/Caesb: cria/verifica tabelas re_pdi_* e aplica seed idempotente
-  try {
-    const pdiClient = await getDbPool().connect();
-    try {
-      await ensurePdiTablesAndSeed(pdiClient);
-    } finally {
-      pdiClient.release();
+  if (isVercel) {
+    // Na Vercel (serverless), evita rodar migrações/seeds pesados em todo cold start antes do login:
+    // só executa a migração inicial se o banco responder e as tabelas base de autenticação ainda não existirem.
+    // Os módulos PDI, Guardião e Acertar inicializam suas tabelas sob demanda na primeira rota acessada.
+    const schemaStatus = await checkCoreAuthSchemaStatus();
+    if (schemaStatus === "needs_migration") {
+      await runStartupMigration();
     }
-  } catch (err: any) {
-    console.warn("Aviso ao inicializar tabelas PDI Adasa/Caesb:", err?.message || err);
-  }
-  // Módulo Prêmio Guardião da Água: cria/verifica tabelas re_guardiao_*
-  try {
-    const guardiaoClient = await getDbPool().connect();
+  } else {
+    await runStartupMigration();
+    // Módulo PDI Adasa/Caesb: cria/verifica tabelas re_pdi_* e aplica seed idempotente
     try {
-      await ensureGuardiaoTables(guardiaoClient);
-    } finally {
-      guardiaoClient.release();
+      const pdiClient = await getDbPool().connect();
+      try {
+        await ensurePdiTablesAndSeed(pdiClient);
+      } finally {
+        pdiClient.release();
+      }
+    } catch (err: any) {
+      console.warn("Aviso ao inicializar tabelas PDI Adasa/Caesb:", err?.message || err);
     }
-  } catch (err: any) {
-    console.warn("Aviso ao inicializar tabelas Prêmio Guardião da Água:", err?.message || err);
+    // Módulo Prêmio Guardião da Água: cria/verifica tabelas re_guardiao_*
+    try {
+      const guardiaoClient = await getDbPool().connect();
+      try {
+        await ensureGuardiaoTables(guardiaoClient);
+      } finally {
+        guardiaoClient.release();
+      }
+    } catch (err: any) {
+      console.warn("Aviso ao inicializar tabelas Prêmio Guardião da Água:", err?.message || err);
+    }
+    // Módulo Acertar: cria/verifica o schema "acertar" e suas tabelas (idempotente)
+    await runAcertarMigrations();
   }
-  // Módulo Acertar: cria/verifica o schema "acertar" e suas tabelas (idempotente)
-  await runAcertarMigrations();
+
+  if (serverRoutesMounted) {
+    return;
+  }
+  serverRoutesMounted = true;
 
   const PORT = 3000;
 

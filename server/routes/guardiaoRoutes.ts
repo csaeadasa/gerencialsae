@@ -2,7 +2,7 @@ import express from "express";
 import multer from "multer";
 import path from "path";
 import type { Pool, PoolClient } from "pg";
-import { seedGuardiaoInformativo2026 } from "../seeds/guardiaoInformativo2026Seed";
+import { seedGuardiaoInformativo2026 } from "../seeds/guardiaoInformativo2026Seed.js";
 
 const ALLOWED_IMAGE_EXT = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp"]);
 

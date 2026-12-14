@@ -2,7 +2,7 @@
 // API montada pelo servidor principal em /api/acertar, atrás da sessão do Gerencial SAE.
 import express from "express";
 import { ACERTAR_SCHEMA, T, acertarConnectionInfo, acertarConnectionSource, acertarDbConfigured, one, q } from "./db.js";
-import { MIGRATIONS } from "./migrations.js";
+import { MIGRATIONS, runAcertarMigrations } from "./migrations.js";
 import { wrap, errorHandler, apiNotFound } from "./lib/http.js";
 import { authUserDe, loginDe, perfilDe } from "./usuario.js";
 import auditoriasRoutes from "./routes/auditorias.js";
@@ -42,12 +42,29 @@ export function acertarPermissionAction(method: string, apiPath: string): "delet
 export function createAcertarRouter(): express.Router {
   const router = express.Router();
 
+  let acertarInitPromise: Promise<void> | null = null;
+
   // sem banco configurado nada funciona: resposta clara em vez de erro 500 em cada rota
-  router.use((_req, res, next) => {
-    if (acertarDbConfigured()) return next();
-    res.status(503).json({
-      error: "Banco de dados do Acertar não configurado. Defina DATABASE_URL (ou ACERTAR_DATABASE_URL) no ambiente.",
-    });
+  router.use(async (_req, res, next) => {
+    if (!acertarDbConfigured()) {
+      return res.status(503).json({
+        error: "Banco de dados do Acertar não configurado. Defina DATABASE_URL (ou ACERTAR_DATABASE_URL) no ambiente.",
+      });
+    }
+    if (process.env.VERCEL && !acertarInitPromise) {
+      acertarInitPromise = runAcertarMigrations().catch((err) => {
+        acertarInitPromise = null;
+        throw err;
+      });
+    }
+    if (acertarInitPromise) {
+      try {
+        await acertarInitPromise;
+      } catch (err) {
+        return next(err);
+      }
+    }
+    return next();
   });
 
   // diagnóstico: qual banco está em uso e se todas as tabelas do módulo existem no schema
