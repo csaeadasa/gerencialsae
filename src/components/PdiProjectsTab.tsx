@@ -122,6 +122,40 @@ function formatCurrencyBRL(value: number | null | undefined): string {
   return num.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 }
 
+function formatCurrencyInputBRL(value: number | null | undefined): string {
+  const num = Number(value || 0);
+  const safe = Number.isFinite(num) && num >= 0 ? num : 0;
+  return formatCurrencyBRL(safe);
+}
+
+function maskCurrencyDigitsBRL(raw: string): string {
+  const digits = raw.replace(/\D/g, "").slice(0, 15);
+  const num = digits ? Number(digits) / 100 : 0;
+  return formatCurrencyBRL(num);
+}
+
+function parseCurrencyInputBRL(formatted: string): number {
+  const digits = String(formatted || "").replace(/\D/g, "");
+  if (!digits) return 0;
+  const num = Number(digits) / 100;
+  return Number.isFinite(num) ? Number(num.toFixed(2)) : 0;
+}
+
+function parsePastedCurrencyBRL(raw: string): number {
+  const cleaned = String(raw || "").replace(/[^\d.,]/g, "").trim();
+  if (!cleaned) return 0;
+  if (/,\d{1,2}$/.test(cleaned)) {
+    const num = Number(cleaned.replace(/\./g, "").replace(",", "."));
+    return Number.isFinite(num) && num >= 0 ? Number(num.toFixed(2)) : 0;
+  }
+  if (/\.\d{1,2}$/.test(cleaned) && !/\.\d{3}/.test(cleaned)) {
+    const num = Number(cleaned.replace(/,/g, ""));
+    return Number.isFinite(num) && num >= 0 ? Number(num.toFixed(2)) : 0;
+  }
+  const num = Number(cleaned.replace(/[.,]/g, ""));
+  return Number.isFinite(num) && num >= 0 ? Number(num.toFixed(2)) : 0;
+}
+
 function formatFileSize(bytes: number): string {
   if (!bytes || bytes <= 0) return "";
   if (bytes < 1024) return `${bytes} B`;
@@ -203,9 +237,9 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
   const [filterStatus, setFilterStatus] = useState("TODOS");
   const [filterPartner, setFilterPartner] = useState("TODOS");
   const [sortConfig, setSortConfig] = useState<{
-    key: "project_name" | "cycle" | "horizon" | "physical_execution" | "total_investment" | "status";
+    key: "id" | "project_name" | "cycle" | "horizon" | "physical_execution" | "total_investment" | "status";
     direction: "asc" | "desc";
-  }>({ key: "project_name", direction: "asc" });
+  }>({ key: "id", direction: "asc" });
   const [expandedDescriptions, setExpandedDescriptions] = useState<number[]>([]);
 
   // Team filters
@@ -228,8 +262,8 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
   const [formStartYear, setFormStartYear] = useState<string>(String(new Date().getFullYear()));
   const [formEndYear, setFormEndYear] = useState<string>(String(new Date().getFullYear() + 2));
   const [formPhysicalExecution, setFormPhysicalExecution] = useState<string>("0");
-  const [formPdiInvestment, setFormPdiInvestment] = useState<string>("0");
-  const [formPartnerInvestment, setFormPartnerInvestment] = useState<string>("0");
+  const [formPdiInvestment, setFormPdiInvestment] = useState<string>(() => formatCurrencyInputBRL(0));
+  const [formPartnerInvestment, setFormPartnerInvestment] = useState<string>(() => formatCurrencyInputBRL(0));
   const [formTeamIds, setFormTeamIds] = useState<number[]>([]);
   const [teamPickerSearch, setTeamPickerSearch] = useState("");
 
@@ -273,7 +307,9 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
   const [editingCycleId, setEditingCycleId] = useState<number | null>(null);
   const [isSavingCycle, setIsSavingCycle] = useState(false);
   const [cycleFormName, setCycleFormName] = useState("");
-  const [cycleFormManagementResource, setCycleFormManagementResource] = useState("0");
+  const [cycleFormManagementResource, setCycleFormManagementResource] = useState(() =>
+    formatCurrencyInputBRL(0)
+  );
   const [cycleFormNotes, setCycleFormNotes] = useState("");
 
   // In-app delete confirmation modal
@@ -367,7 +403,11 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
     parsedEndYear !== null &&
     Number.isFinite(parsedStartYear) &&
     Number.isFinite(parsedEndYear);
-  const calculatedDuration = hasValidYears ? parsedEndYear - parsedStartYear : null;
+  const calculatedDuration = hasValidYears
+    ? parsedEndYear < parsedStartYear
+      ? -1
+      : parsedEndYear - parsedStartYear + 1
+    : null;
   const calculatedHorizon = hasValidYears
     ? `${parsedStartYear}-${parsedEndYear}`
     : parsedStartYear
@@ -376,8 +416,7 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
     ? `${parsedEndYear}`
     : "--";
   const calculatedTotalInvestment =
-    (Number.isFinite(Number(formPdiInvestment)) ? Math.max(0, Number(formPdiInvestment)) : 0) +
-    (Number.isFinite(Number(formPartnerInvestment)) ? Math.max(0, Number(formPartnerInvestment)) : 0);
+    parseCurrencyInputBRL(formPdiInvestment) + parseCurrencyInputBRL(formPartnerInvestment);
 
   // Open new project modal
   const handleOpenNewProject = () => {
@@ -394,8 +433,8 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
     setFormStartYear(String(yearNow));
     setFormEndYear(String(yearNow + 2));
     setFormPhysicalExecution("0");
-    setFormPdiInvestment("0");
-    setFormPartnerInvestment("0");
+    setFormPdiInvestment(formatCurrencyInputBRL(0));
+    setFormPartnerInvestment(formatCurrencyInputBRL(0));
     setFormTeamIds([]);
     setTeamPickerSearch("");
     setExistingImages([]);
@@ -421,8 +460,8 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
     setFormStartYear(proj.start_year !== null && proj.start_year !== undefined ? String(proj.start_year) : "");
     setFormEndYear(proj.end_year !== null && proj.end_year !== undefined ? String(proj.end_year) : "");
     setFormPhysicalExecution(String(proj.physical_execution ?? 0));
-    setFormPdiInvestment(String(proj.pdi_investment ?? 0));
-    setFormPartnerInvestment(String(proj.partner_investment ?? 0));
+    setFormPdiInvestment(formatCurrencyInputBRL(proj.pdi_investment ?? 0));
+    setFormPartnerInvestment(formatCurrencyInputBRL(proj.partner_investment ?? 0));
     setFormTeamIds((proj.team_members || []).map((m) => m.id));
     setTeamPickerSearch("");
     const imgs = (proj.images || []).map((img) => ({ ...img, caption: img.caption || "" }));
@@ -679,8 +718,8 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
         start_year: parsedStartYear,
         end_year: parsedEndYear,
         physical_execution: Number(formPhysicalExecution) || 0,
-        pdi_investment: Number(formPdiInvestment) || 0,
-        partner_investment: Number(formPartnerInvestment) || 0,
+        pdi_investment: parseCurrencyInputBRL(formPdiInvestment),
+        partner_investment: parseCurrencyInputBRL(formPartnerInvestment),
         team_member_ids: formTeamIds,
       };
       if (editingProjectId) {
@@ -858,7 +897,7 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
   const handleOpenNewCycle = () => {
     setEditingCycleId(null);
     setCycleFormName("");
-    setCycleFormManagementResource("0");
+    setCycleFormManagementResource(formatCurrencyInputBRL(0));
     setCycleFormNotes("");
     setIsCycleModalOpen(true);
   };
@@ -866,7 +905,7 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
   const handleOpenEditCycle = (cycle: PdiCycle) => {
     setEditingCycleId(cycle.id);
     setCycleFormName(cycle.name || "");
-    setCycleFormManagementResource(String(Number(cycle.management_resource || 0)));
+    setCycleFormManagementResource(formatCurrencyInputBRL(cycle.management_resource ?? 0));
     setCycleFormNotes(cycle.notes || "");
     setIsCycleModalOpen(true);
   };
@@ -878,7 +917,7 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
       showToast("Atenção", "Informe o nome do ciclo.", "warning");
       return;
     }
-    const parsedVal = Number(String(cycleFormManagementResource || "0").replace(",", "."));
+    const parsedVal = parseCurrencyInputBRL(cycleFormManagementResource);
     if (!Number.isFinite(parsedVal) || parsedVal < 0) {
       showToast("Atenção", "Informe um valor numérico válido para o Recurso de Gerenciamento.", "warning");
       return;
@@ -1025,7 +1064,7 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
     const dir = sortConfig.direction === "asc" ? 1 : -1;
     return [...filteredProjects].sort((a, b) => {
       const { key } = sortConfig;
-      if (key === "physical_execution" || key === "total_investment") {
+      if (key === "id" || key === "physical_execution" || key === "total_investment") {
         return ((Number(a[key]) || 0) - (Number(b[key]) || 0)) * dir;
       }
       const valA = String(a[key] || "").toLowerCase();
@@ -1462,6 +1501,12 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-[11px] text-slate-500 uppercase tracking-widest font-black">
                       <th
+                        className="px-4 py-4 w-20 cursor-pointer hover:bg-slate-100 transition-colors whitespace-nowrap"
+                        onClick={() => handleSort("id")}
+                      >
+                        <div className="flex items-center">ID {getSortIcon("id")}</div>
+                      </th>
+                      <th
                         className="px-5 py-4 cursor-pointer hover:bg-slate-100 transition-colors min-w-[280px]"
                         onClick={() => handleSort("project_name")}
                       >
@@ -1502,6 +1547,11 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
                       const summaryText = proj.objectives || proj.justification || proj.results || "";
                       return (
                         <tr key={proj.id} className="hover:bg-slate-50/50 transition-colors group align-top">
+                          <td className="px-4 py-4 whitespace-nowrap">
+                            <span className="inline-flex items-center justify-center px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-black tabular-nums">
+                              #{proj.id}
+                            </span>
+                          </td>
                           <td className="px-5 py-4">
                             <div className="flex items-start gap-3">
                               {coverImg ? (
@@ -1673,7 +1723,7 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
 
                     {sortedProjects.length === 0 && (
                       <tr>
-                        <td colSpan={7} className="px-5 py-16 text-center">
+                        <td colSpan={8} className="px-5 py-16 text-center">
                           <FlaskConical size={36} className="mx-auto text-slate-300 mb-3" />
                           <p className="text-slate-500 text-sm font-bold">
                             Nenhum projeto PDI encontrado com os filtros atuais.
@@ -2024,23 +2074,19 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
                   Valor do Recurso de Gerenciamento (R$) *
                 </label>
                 <input
-                  type="number"
-                  step="0.01"
-                  min="0"
+                  type="text"
+                  inputMode="numeric"
                   required
                   value={cycleFormManagementResource}
-                  onChange={(e) => setCycleFormManagementResource(e.target.value)}
-                  placeholder="0.00"
+                  onChange={(e) => setCycleFormManagementResource(maskCurrencyDigitsBRL(e.target.value))}
+                  onPaste={(e) => {
+                    e.preventDefault();
+                    const pasted = e.clipboardData.getData("text");
+                    setCycleFormManagementResource(formatCurrencyInputBRL(parsePastedCurrencyBRL(pasted)));
+                  }}
+                  placeholder="R$ 0,00"
                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm font-bold text-slate-800 tabular-nums focus:border-indigo-500 focus:bg-white outline-none transition-all"
                 />
-                <p className="text-[11px] text-slate-400 mt-1 tabular-nums">
-                  Pré-visualização:{" "}
-                  <strong className="text-adasa-dark">
-                    {formatCurrencyBRL(
-                      Number(String(cycleFormManagementResource || "0").replace(",", ".")) || 0
-                    )}
-                  </strong>
-                </p>
               </div>
 
               <div>
@@ -2346,13 +2392,17 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
                       Investimento PDI — Tarifa (R$)
                     </label>
                     <input
-                      type="number"
-                      min={0}
-                      step="0.01"
+                      type="text"
+                      inputMode="numeric"
                       value={formPdiInvestment}
-                      onChange={(e) => setFormPdiInvestment(e.target.value)}
-                      placeholder="0,00"
-                      className="w-full bg-white border-2 border-slate-200 rounded-xl px-4 py-2.5 text-xs font-bold text-slate-700 focus:border-indigo-500 outline-none"
+                      onChange={(e) => setFormPdiInvestment(maskCurrencyDigitsBRL(e.target.value))}
+                      onPaste={(e) => {
+                        e.preventDefault();
+                        const pasted = e.clipboardData.getData("text");
+                        setFormPdiInvestment(formatCurrencyInputBRL(parsePastedCurrencyBRL(pasted)));
+                      }}
+                      placeholder="R$ 0,00"
+                      className="w-full bg-white border-2 border-slate-200 rounded-xl px-4 py-2.5 text-xs font-bold text-slate-700 tabular-nums focus:border-indigo-500 outline-none"
                     />
                   </div>
 
@@ -2361,13 +2411,17 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
                       Investimento Parceiro (R$)
                     </label>
                     <input
-                      type="number"
-                      min={0}
-                      step="0.01"
+                      type="text"
+                      inputMode="numeric"
                       value={formPartnerInvestment}
-                      onChange={(e) => setFormPartnerInvestment(e.target.value)}
-                      placeholder="0,00"
-                      className="w-full bg-white border-2 border-slate-200 rounded-xl px-4 py-2.5 text-xs font-bold text-slate-700 focus:border-indigo-500 outline-none"
+                      onChange={(e) => setFormPartnerInvestment(maskCurrencyDigitsBRL(e.target.value))}
+                      onPaste={(e) => {
+                        e.preventDefault();
+                        const pasted = e.clipboardData.getData("text");
+                        setFormPartnerInvestment(formatCurrencyInputBRL(parsePastedCurrencyBRL(pasted)));
+                      }}
+                      placeholder="R$ 0,00"
+                      className="w-full bg-white border-2 border-slate-200 rounded-xl px-4 py-2.5 text-xs font-bold text-slate-700 tabular-nums focus:border-indigo-500 outline-none"
                     />
                   </div>
 
@@ -2375,7 +2429,7 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
                     <label className="block text-[10px] font-black text-emerald-600 uppercase tracking-widest">
                       Investimento Total (Calculado)
                     </label>
-                    <div className="w-full bg-emerald-50/80 border-2 border-emerald-200 rounded-xl px-4 py-2.5 text-xs font-black text-emerald-800">
+                    <div className="w-full bg-emerald-50/80 border-2 border-emerald-200 rounded-xl px-4 py-2.5 text-xs font-black text-emerald-800 tabular-nums">
                       {formatCurrencyBRL(calculatedTotalInvestment)}
                     </div>
                   </div>

@@ -355,7 +355,7 @@ export function PdiDashboardTab({
           id: p.id,
           code,
           label: `${code} · ${buildShortProjectTitle(p.project_name)}`,
-          sublabel: `${p.partner || "—"} · ${p.duration_years ? `${p.duration_years} anos` : p.horizon || "—"}`,
+          sublabel: `${p.partner || "—"} · ${p.duration_years ? `${p.duration_years} ${p.duration_years === 1 ? "ano" : "anos"}` : p.horizon || "—"}`,
           fullName: p.project_name,
           cycle: p.cycle,
           partner: p.partner || "—",
@@ -1089,7 +1089,7 @@ export function PdiDashboardTab({
                             </p>
                             <p className="text-xs text-slate-500 tabular-nums mt-0.5">
                               {project.horizon || "—"}
-                              {project.duration_years ? ` · ${project.duration_years} anos` : ""}
+                              {project.duration_years ? ` · ${project.duration_years} ${project.duration_years === 1 ? "ano" : "anos"}` : ""}
                             </p>
                           </td>
                           <td className="py-4 px-4 align-top">
@@ -1226,7 +1226,7 @@ export function PdiDashboardTab({
                 <p className="text-xs text-slate-500">Horizonte e Duração</p>
                 <p className="text-sm font-bold text-slate-900 tabular-nums mt-1">
                   {activeProject.horizon || "—"}
-                  {activeProject.duration_years ? ` (${activeProject.duration_years} anos)` : ""}
+                  {activeProject.duration_years ? ` (${activeProject.duration_years} ${activeProject.duration_years === 1 ? "ano" : "anos"})` : ""}
                 </p>
               </div>
               <div className="p-4">

@@ -146,7 +146,7 @@ export async function ensurePdiTables(client: PoolClient): Promise<void> {
 async function fetchHydratedProjects(pool: Pool, singleId?: number) {
   const projQuery = singleId
     ? await pool.query("SELECT * FROM re_pdi_projects WHERE id = $1", [singleId])
-    : await pool.query("SELECT * FROM re_pdi_projects ORDER BY cycle ASC, id ASC");
+    : await pool.query("SELECT * FROM re_pdi_projects ORDER BY id ASC");
 
   if (projQuery.rows.length === 0) return [];
 
@@ -215,7 +215,9 @@ async function fetchHydratedProjects(pool: Pool, singleId?: number) {
     const startYear = row.start_year !== null && row.start_year !== undefined ? Number(row.start_year) : null;
     const endYear = row.end_year !== null && row.end_year !== undefined ? Number(row.end_year) : null;
     const duration =
-      startYear !== null && endYear !== null ? Math.max(0, endYear - startYear) : Number(row.duration_years || 0);
+      startYear !== null && endYear !== null && endYear >= startYear
+        ? endYear - startYear + 1
+        : Number(row.duration_years || 0);
     const horizon =
       row.horizon ||
       (startYear !== null && endYear !== null
@@ -641,7 +643,7 @@ export function createPdiRouter(getDbPool: () => Pool): express.Router {
     if (startYear !== null && endYear !== null && endYear < startYear) {
       return res.status(400).json({ success: false, error: "O Ano Fim não pode ser menor que o Ano Início." });
     }
-    const durationYears = startYear !== null && endYear !== null ? endYear - startYear : 0;
+    const durationYears = startYear !== null && endYear !== null ? endYear - startYear + 1 : 0;
     const horizon =
       startYear !== null && endYear !== null
         ? `${startYear}-${endYear}`
@@ -734,7 +736,7 @@ export function createPdiRouter(getDbPool: () => Pool): express.Router {
     if (startYear !== null && endYear !== null && endYear < startYear) {
       return res.status(400).json({ success: false, error: "O Ano Fim não pode ser menor que o Ano Início." });
     }
-    const durationYears = startYear !== null && endYear !== null ? endYear - startYear : 0;
+    const durationYears = startYear !== null && endYear !== null ? endYear - startYear + 1 : 0;
     const horizon =
       startYear !== null && endYear !== null
         ? `${startYear}-${endYear}`
