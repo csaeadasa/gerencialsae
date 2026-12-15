@@ -144,7 +144,7 @@ export function PdiDashboardTab({
 
   const [selectedCycle, setSelectedCycle] = useState<string>("TODOS");
   const [selectedStatus, setSelectedStatus] = useState<string>("TODOS");
-  const [investmentMode, setInvestmentMode] = useState<InvestmentMode>("pdi");
+  const [investmentMode, setInvestmentMode] = useState<InvestmentMode>("total");
   const [activeProjectId, setActiveProjectId] = useState<number | null>(null);
   const [selectedMember, setSelectedMember] = useState<PdiTeamMember | null>(null);
   const [lightboxImage, setLightboxImage] = useState<{ url: string; title: string } | null>(null);
@@ -268,7 +268,7 @@ export function PdiDashboardTab({
     );
 
     const totalPdi = totalPdiProjects + totalManagementResource;
-    const totalGlobal = totalGlobalProjects + totalManagementResource;
+    const totalGlobal = totalPdiProjects + totalPartner + totalManagementResource;
     const activeTotal = investmentMode === "total" ? totalGlobal : totalPdi;
 
     const completed = filteredProjects.filter((p) => p.status === "Concluído");
@@ -518,25 +518,35 @@ export function PdiDashboardTab({
         <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm flex flex-col justify-between gap-4">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <p className="text-xs font-semibold text-slate-500">
-                {investmentMode === "total"
-                  ? "Investimento Global (PDI + Parceiros)"
-                  : "Investimento PDI Aprovado (Tarifa)"}
-              </p>
+              <p className="text-xs font-semibold text-slate-500">Investimento Total</p>
               <p className="text-3xl md:text-4xl font-extrabold tracking-tight text-adasa-dark tabular-nums mt-2 leading-none">
-                {formatCompactBRL(summary.activeTotal)}
+                {formatCompactBRL(summary.totalGlobal)}
               </p>
             </div>
             <div className="p-3 rounded-xl bg-slate-100 text-adasa-dark shrink-0">
               <Wallet size={22} />
             </div>
           </div>
-          <p className="text-xs text-slate-500 tabular-nums pt-3 border-t border-slate-100 leading-relaxed">
-            {formatCurrencyBRL(summary.activeTotal)}
-            {summary.totalManagementResource > 0
-              ? ` · Inclui ${formatCurrencyBRL(summary.totalManagementResource)} em gerenciamento`
-              : ""}
-          </p>
+          <div className="text-xs text-slate-500 tabular-nums pt-3 border-t border-slate-100 space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <span>Investimentos Projetos PDI:</span>
+              <span className="font-semibold text-slate-700">
+                {formatCurrencyBRL(summary.totalPdiProjects)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span>Recursos Gerenciamento:</span>
+              <span className="font-semibold text-slate-700">
+                {formatCurrencyBRL(summary.totalManagementResource)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span>Investimentos Parceiros:</span>
+              <span className="font-semibold text-slate-700">
+                {formatCurrencyBRL(summary.totalPartner)}
+              </span>
+            </div>
+          </div>
         </div>
 
         <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm flex flex-col justify-between gap-4">
@@ -687,24 +697,35 @@ export function PdiDashboardTab({
           <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between gap-3">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="text-xs font-semibold text-slate-500">
-                  {investmentMode === "total" ? "Investimento Global" : "Investimento PDI (Tarifa)"}
-                </p>
+                <p className="text-xs font-semibold text-slate-500">Investimento Total</p>
                 <p className="text-2xl font-bold text-slate-900 tabular-nums mt-1">
-                  {formatCompactBRL(summary.activeTotal)}
+                  {formatCompactBRL(summary.totalGlobal)}
                 </p>
               </div>
               <div className="p-2.5 rounded-xl bg-slate-100 text-adasa-dark shrink-0">
                 <Wallet size={20} />
               </div>
             </div>
-            <p className="text-xs text-slate-500 leading-relaxed tabular-nums">
-              Projetos: {formatCurrencyBRL(summary.totalPdiProjects)} · Gerenciamento:{" "}
-              {formatCurrencyBRL(summary.totalManagementResource)}
-              {investmentMode === "total" && summary.totalPartner > 0
-                ? ` · Parceiros: ${formatCurrencyBRL(summary.totalPartner)}`
-                : ""}
-            </p>
+            <div className="text-xs text-slate-500 tabular-nums pt-2 border-t border-slate-100 space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span>Investimentos Projetos PDI:</span>
+                <span className="font-semibold text-slate-700">
+                  {formatCurrencyBRL(summary.totalPdiProjects)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span>Recursos Gerenciamento:</span>
+                <span className="font-semibold text-slate-700">
+                  {formatCurrencyBRL(summary.totalManagementResource)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span>Investimentos Parceiros:</span>
+                <span className="font-semibold text-slate-700">
+                  {formatCurrencyBRL(summary.totalPartner)}
+                </span>
+              </div>
+            </div>
           </div>
 
           {/* Card 2: 1° Ciclo */}
@@ -722,8 +743,11 @@ export function PdiDashboardTab({
             </div>
             <p className="text-xs text-slate-500 leading-relaxed tabular-nums">
               {cycle1?.count || 0} {(cycle1?.count || 0) === 1 ? "projeto" : "projetos"} (
-              {formatCurrencyBRL(cycle1?.selectedSum || 0)}) · Gerenc.:{" "}
+              {formatCurrencyBRL(cycle1?.pdiProjectsSum || 0)}) · Gerenc.:{" "}
               {formatCurrencyBRL(cycle1?.managementResource || 0)}
+              {(cycle1?.partnerSum || 0) > 0
+                ? ` · Parceiros: ${formatCurrencyBRL(cycle1?.partnerSum || 0)}`
+                : ""}
             </p>
           </div>
 
@@ -742,8 +766,11 @@ export function PdiDashboardTab({
             </div>
             <p className="text-xs text-slate-500 leading-relaxed tabular-nums">
               {cycle2?.count || 0} {(cycle2?.count || 0) === 1 ? "projeto" : "projetos"} (
-              {formatCurrencyBRL(cycle2?.selectedSum || 0)}) · Gerenc.:{" "}
+              {formatCurrencyBRL(cycle2?.pdiProjectsSum || 0)}) · Gerenc.:{" "}
               {formatCurrencyBRL(cycle2?.managementResource || 0)}
+              {(cycle2?.partnerSum || 0) > 0
+                ? ` · Parceiros: ${formatCurrencyBRL(cycle2?.partnerSum || 0)}`
+                : ""}
             </p>
           </div>
 
@@ -959,28 +986,41 @@ export function PdiDashboardTab({
                   {formatCurrencyBRL(c.selectedSum)}
                 </p>
                 <p className="text-xs text-slate-500 tabular-nums">
-                  {c.count} {c.count === 1 ? "projeto" : "projetos"} (fichas:{" "}
-                  {formatCompactBRL(
-                    investmentMode === "total" ? c.pdiProjectsSum + c.partnerSum : c.pdiProjectsSum
-                  )}
-                  ) · Gerenciamento: {formatCurrencyBRL(c.managementResource)}
+                  {c.count} {c.count === 1 ? "projeto" : "projetos"} (PDI:{" "}
+                  {formatCurrencyBRL(c.pdiProjectsSum)}) · Gerenc.:{" "}
+                  {formatCurrencyBRL(c.managementResource)}
+                  {c.partnerSum > 0 ? ` · Parceiros: ${formatCurrencyBRL(c.partnerSum)}` : ""}
                 </p>
               </div>
             ))}
 
             <div className="py-4 space-y-1">
               <div className="flex items-center justify-between text-xs text-slate-500">
-                <span className="font-semibold text-slate-700">Recursos de Gerenciamento</span>
-                <span>Associados aos ciclos</span>
+                <span className="font-semibold text-slate-700">Recursos PDI Tarifa</span>
+                <span>Projetos + Gerenciamento</span>
               </div>
               <p className="text-xl font-bold text-slate-900 tabular-nums tracking-tight">
+                {formatCurrencyBRL(summary.totalPdi)}
+              </p>
+              <p className="text-xs text-slate-500 tabular-nums leading-relaxed">
+                Projetos: {formatCurrencyBRL(summary.totalPdiProjects)} · Gerenciamento:{" "}
                 {formatCurrencyBRL(summary.totalManagementResource)}
+              </p>
+            </div>
+
+            <div className="py-4 space-y-1">
+              <div className="flex items-center justify-between text-xs text-slate-500">
+                <span className="font-semibold text-slate-700">Investimentos Parceiros</span>
+                <span>Contrapartidas nos projetos</span>
+              </div>
+              <p className="text-xl font-bold text-sky-700 tabular-nums tracking-tight">
+                {formatCurrencyBRL(summary.totalPartner)}
               </p>
               <p className="text-xs text-slate-500 tabular-nums">
                 {summary.cycleBreakdown
-                  .filter((c) => c.managementResource > 0)
-                  .map((c) => `${c.cycle}: ${formatCurrencyBRL(c.managementResource)}`)
-                  .join(" · ") || "Sem recurso de gerenciamento cadastrado"}
+                  .filter((c) => c.partnerSum > 0)
+                  .map((c) => `${c.cycle}: ${formatCurrencyBRL(c.partnerSum)}`)
+                  .join(" · ") || "Sem investimento de parceiros registrado"}
               </p>
             </div>
 

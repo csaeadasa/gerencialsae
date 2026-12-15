@@ -1092,8 +1092,9 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
   // KPI metrics for filtered projects
   const kpiStats = useMemo(() => {
     const total = filteredProjects.length;
-    const totalInvest = filteredProjects.reduce((acc, p) => acc + Number(p.total_investment || 0), 0);
     const totalPdi = filteredProjects.reduce((acc, p) => acc + Number(p.pdi_investment || 0), 0);
+    const totalPartner = filteredProjects.reduce((acc, p) => acc + Number(p.partner_investment || 0), 0);
+    const totalInvest = totalPdi + totalPartner;
     const applicableCycles =
       filterCycle === "TODOS" ? cycles : cycles.filter((c) => c.name === filterCycle);
     const totalManagementResource = applicableCycles.reduce(
@@ -1110,9 +1111,10 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
       total,
       totalInvest,
       totalPdi,
+      totalPartner,
       totalManagementResource,
       totalPdiWithManagement: totalPdi + totalManagementResource,
-      totalGlobalWithManagement: totalInvest + totalManagementResource,
+      totalGlobalWithManagement: totalPdi + totalPartner + totalManagementResource,
       avgExec,
       activeCount,
       doneCount,
@@ -1369,34 +1371,42 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
             </div>
             <div className="bg-indigo-50/50 border border-indigo-200/70 rounded-2xl p-4">
               <span className="text-[10px] font-black uppercase tracking-widest text-indigo-500">
-                Total PDI (Projetos + Gerenc.)
+                Investimento Total
               </span>
               <div
                 className="text-xl font-black text-indigo-900 mt-1 truncate tabular-nums"
+                title={formatCurrencyBRL(kpiStats.totalGlobalWithManagement)}
+              >
+                {formatCurrencyBRL(kpiStats.totalGlobalWithManagement)}
+              </div>
+              <p className="text-[11px] text-indigo-600/80 font-semibold mt-1 leading-snug tabular-nums">
+                PDI: {formatCurrencyBRL(kpiStats.totalPdi)} · Gerenc.:{" "}
+                {formatCurrencyBRL(kpiStats.totalManagementResource)} · Parceiros:{" "}
+                {formatCurrencyBRL(kpiStats.totalPartner)}
+              </p>
+            </div>
+            <div className="bg-slate-50/80 border border-slate-200/80 rounded-2xl p-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">
+                  Recursos PDI Tarifa
+                </span>
+                <button
+                  onClick={() => setActiveSubView("cycles")}
+                  className="text-[10px] text-indigo-600 hover:text-indigo-800 font-bold cursor-pointer whitespace-nowrap"
+                >
+                  Ciclos →
+                </button>
+              </div>
+              <div
+                className="text-xl font-black text-slate-800 mt-1 truncate tabular-nums"
                 title={formatCurrencyBRL(kpiStats.totalPdiWithManagement)}
               >
                 {formatCurrencyBRL(kpiStats.totalPdiWithManagement)}
               </div>
-              <p className="text-[11px] text-indigo-600/80 font-semibold mt-0.5 truncate tabular-nums">
-                Projetos: {formatCurrencyBRL(kpiStats.totalPdi)}
-              </p>
-            </div>
-            <div className="bg-slate-50/80 border border-slate-200/80 rounded-2xl p-4">
-              <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">
-                Recurso de Gerenciamento
-              </span>
-              <div
-                className="text-xl font-black text-slate-800 mt-1 truncate tabular-nums"
-                title={formatCurrencyBRL(kpiStats.totalManagementResource)}
-              >
+              <p className="text-[11px] text-slate-500 font-semibold mt-1 leading-snug tabular-nums">
+                Projetos: {formatCurrencyBRL(kpiStats.totalPdi)} · Gerenciamento:{" "}
                 {formatCurrencyBRL(kpiStats.totalManagementResource)}
-              </div>
-              <button
-                onClick={() => setActiveSubView("cycles")}
-                className="text-[11px] text-indigo-600 hover:text-indigo-800 font-bold mt-0.5 cursor-pointer"
-              >
-                Gerenciar por ciclo →
-              </button>
+              </p>
             </div>
             <div className="bg-emerald-50/50 border border-emerald-200/70 rounded-2xl p-4">
               <span className="text-[10px] font-black uppercase tracking-widest text-emerald-600">
@@ -1897,7 +1907,7 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
 
       {activeSubView === "cycles" && (
         <div className="space-y-6">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
             <div className="bg-slate-50/80 border border-slate-200/80 rounded-2xl p-4">
               <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">
                 Ciclos Cadastrados
@@ -1907,22 +1917,9 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
                 Ciclos regulatórios do Programa PDI
               </p>
             </div>
-            <div className="bg-indigo-50/50 border border-indigo-200/70 rounded-2xl p-4">
-              <span className="text-[10px] font-black uppercase tracking-widest text-indigo-500">
-                Total Recurso de Gerenciamento
-              </span>
-              <div className="text-xl font-black text-indigo-900 mt-1 tabular-nums">
-                {formatCurrencyBRL(
-                  cycleSummaries.reduce((acc, c) => acc + Number(c.management_resource || 0), 0)
-                )}
-              </div>
-              <p className="text-[11px] text-indigo-600/80 font-semibold mt-0.5">
-                Associado diretamente aos ciclos
-              </p>
-            </div>
             <div className="bg-slate-50/80 border border-slate-200/80 rounded-2xl p-4">
               <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">
-                Total PDI dos Projetos
+                Investimentos Projetos PDI
               </span>
               <div className="text-xl font-black text-slate-800 mt-1 tabular-nums">
                 {formatCurrencyBRL(
@@ -1933,17 +1930,43 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
                 Soma das fichas individuais
               </p>
             </div>
+            <div className="bg-indigo-50/50 border border-indigo-200/70 rounded-2xl p-4">
+              <span className="text-[10px] font-black uppercase tracking-widest text-indigo-500">
+                Recursos Gerenciamento
+              </span>
+              <div className="text-xl font-black text-indigo-900 mt-1 tabular-nums">
+                {formatCurrencyBRL(
+                  cycleSummaries.reduce((acc, c) => acc + Number(c.management_resource || 0), 0)
+                )}
+              </div>
+              <p className="text-[11px] text-indigo-600/80 font-semibold mt-0.5">
+                Associado diretamente aos ciclos
+              </p>
+            </div>
+            <div className="bg-sky-50/60 border border-sky-200/80 rounded-2xl p-4">
+              <span className="text-[10px] font-black uppercase tracking-widest text-sky-600">
+                Investimentos Parceiros
+              </span>
+              <div className="text-xl font-black text-sky-900 mt-1 tabular-nums">
+                {formatCurrencyBRL(
+                  cycleSummaries.reduce((acc, c) => acc + c.projectsPartner, 0)
+                )}
+              </div>
+              <p className="text-[11px] text-sky-700/80 font-semibold mt-0.5">
+                Soma dos recursos dos parceiros
+              </p>
+            </div>
             <div className="bg-emerald-50/50 border border-emerald-200/70 rounded-2xl p-4">
               <span className="text-[10px] font-black uppercase tracking-widest text-emerald-600">
-                Total Geral PDI (Projetos + Gerenc.)
+                Investimento Total
               </span>
               <div className="text-xl font-black text-emerald-800 mt-1 tabular-nums">
                 {formatCurrencyBRL(
-                  cycleSummaries.reduce((acc, c) => acc + c.totalPdiCycle, 0)
+                  cycleSummaries.reduce((acc, c) => acc + c.totalGlobalCycle, 0)
                 )}
               </div>
               <p className="text-[11px] text-emerald-700/80 font-semibold mt-0.5">
-                Valor aprovado total nos ciclos
+                Projetos PDI + Gerenc. + Parceiros
               </p>
             </div>
           </div>
@@ -1957,8 +1980,8 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
                     <th className="px-4 py-3.5 text-center">Projetos</th>
                     <th className="px-4 py-3.5 text-right">PDI Projetos (R$)</th>
                     <th className="px-4 py-3.5 text-right">Recurso de Gerenciamento (R$)</th>
-                    <th className="px-4 py-3.5 text-right">Total PDI do Ciclo (R$)</th>
-                    <th className="px-4 py-3.5 text-right">Total Global c/ Parceiros (R$)</th>
+                    <th className="px-4 py-3.5 text-right">Investimentos Parceiros (R$)</th>
+                    <th className="px-4 py-3.5 text-right">Investimento Total (R$)</th>
                     <th className="px-4 py-3.5">Observações</th>
                     <th className="px-5 py-3.5 text-right">Ações</th>
                   </tr>
@@ -1978,10 +2001,10 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
                       <td className="px-4 py-4 text-right tabular-nums font-black text-adasa-dark whitespace-nowrap">
                         {formatCurrencyBRL(cycle.management_resource)}
                       </td>
-                      <td className="px-4 py-4 text-right tabular-nums font-black text-emerald-700 whitespace-nowrap">
-                        {formatCurrencyBRL(cycle.totalPdiCycle)}
+                      <td className="px-4 py-4 text-right tabular-nums font-bold text-sky-700 whitespace-nowrap">
+                        {formatCurrencyBRL(cycle.projectsPartner)}
                       </td>
-                      <td className="px-4 py-4 text-right tabular-nums font-semibold text-slate-700 whitespace-nowrap">
+                      <td className="px-4 py-4 text-right tabular-nums font-black text-emerald-700 whitespace-nowrap">
                         {formatCurrencyBRL(cycle.totalGlobalCycle)}
                       </td>
                       <td className="px-4 py-4 text-slate-500 max-w-xs">
