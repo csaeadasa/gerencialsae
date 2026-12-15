@@ -193,14 +193,8 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
   // Core data
   const [projects, setProjects] = useState<PdiProject[]>([]);
   const [teamMembers, setTeamMembers] = useState<PdiTeamMember[]>([]);
-  const [cycles, setCycles] = useState<PdiCycle[]>([
-    { id: 1, name: "1° Ciclo", management_resource: 0, notes: "" },
-    { id: 2, name: "2° Ciclo", management_resource: 0, notes: "" },
-  ]);
-  const [partners, setPartners] = useState<PdiOption[]>([
-    { id: 1, name: "UnB/Finatec" },
-    { id: 2, name: "Lactec" },
-  ]);
+  const [cycles, setCycles] = useState<PdiCycle[]>([]);
+  const [partners, setPartners] = useState<PdiOption[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
   // Project filters & sorting
@@ -247,8 +241,12 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
 
   // Media in Project Modal (existing + newly queued before save)
   const [existingImages, setExistingImages] = useState<PdiMediaItem[]>([]);
+  const [originalImageCaptions, setOriginalImageCaptions] = useState<Record<number, string>>({});
+  const [savingCaptionId, setSavingCaptionId] = useState<number | null>(null);
   const [existingDocuments, setExistingDocuments] = useState<PdiMediaItem[]>([]);
-  const [pendingImages, setPendingImages] = useState<{ id: string; file: File; previewUrl: string }[]>([]);
+  const [pendingImages, setPendingImages] = useState<
+    { id: string; file: File; previewUrl: string; caption: string }[]
+  >([]);
   const [pendingDocuments, setPendingDocuments] = useState<{ id: string; file: File }[]>([]);
   const [pendingLinks, setPendingLinks] = useState<PendingExternalLink[]>([]);
   const [isAddingExternalLink, setIsAddingExternalLink] = useState(false);
@@ -285,18 +283,37 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
     label: string;
   } | null>(null);
 
+  const parseJsonSafe = async (res: Response): Promise<any> => {
+    const text = await res.text();
+    if (!text) return { success: res.ok };
+    try {
+      return JSON.parse(text);
+    } catch {
+      if (res.status === 413) {
+        return {
+          success: false,
+          error: "O arquivo enviado excede o limite de tamanho suportado pelo servidor (4,5 MB por envio).",
+        };
+      }
+      return {
+        success: false,
+        error: `Resposta inesperada do servidor (HTTP ${res.status}).`,
+      };
+    }
+  };
+
   const loadAllData = async () => {
     setIsLoading(true);
     try {
       const [projRes, teamRes, optRes] = await Promise.all([
-        fetch("/api/reg/pdi/projects"),
-        fetch("/api/reg/pdi/team"),
-        fetch("/api/reg/pdi/options"),
+        fetch("/api/reg/pdi/projects", { credentials: "same-origin" }),
+        fetch("/api/reg/pdi/team", { credentials: "same-origin" }),
+        fetch("/api/reg/pdi/options", { credentials: "same-origin" }),
       ]);
       const [projJson, teamJson, optJson] = await Promise.all([
-        projRes.json(),
-        teamRes.json(),
-        optRes.json(),
+        parseJsonSafe(projRes),
+        parseJsonSafe(teamRes),
+        parseJsonSafe(optRes),
       ]);
 
       if (projJson.success) setProjects(projJson.data || []);
@@ -304,7 +321,7 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
 
       if (teamJson.success) setTeamMembers(teamJson.data || []);
       if (optJson.success && optJson.data) {
-        if (Array.isArray(optJson.data.cycles) && optJson.data.cycles.length > 0) {
+        if (Array.isArray(optJson.data.cycles)) {
           setCycles(
             optJson.data.cycles.map((c: any) => ({
               id: c.id,
@@ -314,7 +331,7 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
             }))
           );
         }
-        if (Array.isArray(optJson.data.partners) && optJson.data.partners.length > 0) {
+        if (Array.isArray(optJson.data.partners)) {
           setPartners(optJson.data.partners);
         }
       }
@@ -382,6 +399,8 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
     setFormTeamIds([]);
     setTeamPickerSearch("");
     setExistingImages([]);
+    setOriginalImageCaptions({});
+    setSavingCaptionId(null);
     setExistingDocuments([]);
     setIsAddingCycle(false);
     setIsAddingPartner(false);
@@ -406,7 +425,14 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
     setFormPartnerInvestment(String(proj.partner_investment ?? 0));
     setFormTeamIds((proj.team_members || []).map((m) => m.id));
     setTeamPickerSearch("");
-    setExistingImages(proj.images || []);
+    const imgs = (proj.images || []).map((img) => ({ ...img, caption: img.caption || "" }));
+    setExistingImages(imgs);
+    const captionsMap: Record<number, string> = {};
+    imgs.forEach((img) => {
+      captionsMap[img.id] = img.caption || "";
+    });
+    setOriginalImageCaptions(captionsMap);
+    setSavingCaptionId(null);
     setExistingDocuments(proj.documents || []);
     setIsAddingCycle(false);
     setIsAddingPartner(false);
@@ -423,10 +449,11 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
     try {
       const res = await fetch("/api/reg/pdi/cycles", {
         method: "POST",
+        credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: trimmed }),
       });
-      const json = await res.json();
+      const json = await parseJsonSafe(res);
       if (json.success && json.data) {
         setCycles((prev) =>
           prev.some((c) => c.name.toLowerCase() === json.data.name.toLowerCase())
@@ -455,10 +482,11 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
     try {
       const res = await fetch("/api/reg/pdi/partners", {
         method: "POST",
+        credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: trimmed }),
       });
-      const json = await res.json();
+      const json = await parseJsonSafe(res);
       if (json.success && json.data) {
         setPartners((prev) =>
           prev.some((p) => p.name.toLowerCase() === json.data.name.toLowerCase())
@@ -482,7 +510,7 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
     const files: File[] = e.target.files ? Array.from(e.target.files) : [];
     if (files.length === 0) return;
 
-    const valid: { id: string; file: File; previewUrl: string }[] = [];
+    const valid: { id: string; file: File; previewUrl: string; caption: string }[] = [];
     for (const file of files) {
       if (!/^image\/(png|jpe?g|gif|webp)$/i.test(file.type)) {
         showToast("Formato não suportado", `"${file.name}" não é uma imagem válida (PNG, JPG, WEBP ou GIF).`, "warning");
@@ -496,12 +524,73 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
         id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
         file,
         previewUrl: URL.createObjectURL(file),
+        caption: "",
       });
     }
     if (valid.length > 0) {
       setPendingImages((prev) => [...prev, ...valid]);
     }
     e.target.value = "";
+  };
+
+  const handleExistingImageCaptionChange = (imageId: number, caption: string) => {
+    setExistingImages((prev) =>
+      prev.map((img) => (img.id === imageId ? { ...img, caption } : img))
+    );
+  };
+
+  const handlePendingImageCaptionChange = (tempId: string, caption: string) => {
+    setPendingImages((prev) =>
+      prev.map((item) => (item.id === tempId ? { ...item, caption } : item))
+    );
+  };
+
+  const handleSaveSingleCaption = async (img: PdiMediaItem) => {
+    const trimmed = (img.caption || "").trim();
+    setSavingCaptionId(img.id);
+    try {
+      const res = await fetch(`/api/reg/pdi/media/${img.id}`, {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ caption: trimmed }),
+      });
+      const json = await parseJsonSafe(res);
+      if (!res.ok || !json.success) {
+        showToast("Erro", json.error || "Não foi possível salvar a legenda da imagem.", "error");
+        return;
+      }
+      const savedCaption = json.data?.caption ?? trimmed;
+      setExistingImages((prev) =>
+        prev.map((item) => (item.id === img.id ? { ...item, caption: savedCaption } : item))
+      );
+      setOriginalImageCaptions((prev) => ({ ...prev, [img.id]: savedCaption }));
+      setProjects((prev) =>
+        prev.map((proj) =>
+          proj.id === img.project_id
+            ? {
+                ...proj,
+                images: (proj.images || []).map((item) =>
+                  item.id === img.id ? { ...item, caption: savedCaption } : item
+                ),
+              }
+            : proj
+        )
+      );
+      if (viewingProject && viewingProject.id === img.project_id) {
+        setViewingProject({
+          ...viewingProject,
+          images: (viewingProject.images || []).map((item) =>
+            item.id === img.id ? { ...item, caption: savedCaption } : item
+          ),
+        });
+      }
+      showToast("Legenda salva", "A legenda da imagem foi atualizada com sucesso.", "success");
+    } catch {
+      showToast("Erro", "Falha de comunicação ao salvar a legenda da imagem.", "error");
+    } finally {
+      setSavingCaptionId(null);
+    }
   };
 
   // Queue documents (PDF, Excel, PowerPoint, Videos)
@@ -579,7 +668,7 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
 
     setIsSavingProject(true);
     try {
-      const payload = {
+      const payload: Record<string, unknown> = {
         cycle: formCycle.trim(),
         project_name: formProjectName.trim(),
         justification: formJustification.trim(),
@@ -594,6 +683,12 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
         partner_investment: Number(formPartnerInvestment) || 0,
         team_member_ids: formTeamIds,
       };
+      if (editingProjectId) {
+        payload.image_captions = existingImages.map((img) => ({
+          id: img.id,
+          caption: (img.caption || "").trim(),
+        }));
+      }
 
       const url = editingProjectId
         ? `/api/reg/pdi/projects/${editingProjectId}`
@@ -602,45 +697,69 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
 
       const response = await fetch(url, {
         method,
+        credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const json = await response.json();
+      const json = await parseJsonSafe(response);
 
-      if (!json.success) {
+      if (!response.ok || !json.success) {
         showToast("Erro", json.error || "Não foi possível salvar o projeto PDI.", "error");
         return;
       }
 
       const savedProjectId: number = editingProjectId || json.data.id;
 
-      // Upload pending images
+      // Upload pending images one-by-one (with caption) to stay safely under serverless body limits
       if (pendingImages.length > 0) {
-        const imgForm = new FormData();
-        imgForm.append("media_type", "image");
-        pendingImages.forEach((p) => imgForm.append("files", p.file));
-        const uploadRes = await fetch(`/api/reg/pdi/projects/${savedProjectId}/media`, {
-          method: "POST",
-          body: imgForm,
-        });
-        const uploadJson = await uploadRes.json();
-        if (!uploadJson.success) {
-          showToast("Aviso", uploadJson.error || "Projeto salvo, mas houve erro ao enviar algumas imagens.", "warning");
+        const failedImages: string[] = [];
+        for (const p of pendingImages) {
+          const imgForm = new FormData();
+          imgForm.append("media_type", "image");
+          imgForm.append("files", p.file);
+          imgForm.append("captions", JSON.stringify([p.caption.trim()]));
+          const uploadRes = await fetch(`/api/reg/pdi/projects/${savedProjectId}/media`, {
+            method: "POST",
+            credentials: "same-origin",
+            body: imgForm,
+          });
+          const uploadJson = await parseJsonSafe(uploadRes);
+          if (!uploadRes.ok || !uploadJson.success) {
+            failedImages.push(uploadJson.error || p.file.name);
+          }
+        }
+        if (failedImages.length > 0) {
+          showToast(
+            "Aviso",
+            `Projeto salvo, mas houve erro ao enviar ${failedImages.length} imagem(ns): ${failedImages[0]}`,
+            "warning"
+          );
         }
       }
 
-      // Upload pending documents
+      // Upload pending documents one-by-one to stay safely under serverless body limits
       if (pendingDocuments.length > 0) {
-        const docForm = new FormData();
-        docForm.append("media_type", "document");
-        pendingDocuments.forEach((p) => docForm.append("files", p.file));
-        const uploadRes = await fetch(`/api/reg/pdi/projects/${savedProjectId}/media`, {
-          method: "POST",
-          body: docForm,
-        });
-        const uploadJson = await uploadRes.json();
-        if (!uploadJson.success) {
-          showToast("Aviso", uploadJson.error || "Projeto salvo, mas houve erro ao enviar alguns documentos.", "warning");
+        const failedDocs: string[] = [];
+        for (const p of pendingDocuments) {
+          const docForm = new FormData();
+          docForm.append("media_type", "document");
+          docForm.append("files", p.file);
+          const uploadRes = await fetch(`/api/reg/pdi/projects/${savedProjectId}/media`, {
+            method: "POST",
+            credentials: "same-origin",
+            body: docForm,
+          });
+          const uploadJson = await parseJsonSafe(uploadRes);
+          if (!uploadRes.ok || !uploadJson.success) {
+            failedDocs.push(uploadJson.error || p.file.name);
+          }
+        }
+        if (failedDocs.length > 0) {
+          showToast(
+            "Aviso",
+            `Projeto salvo, mas houve erro ao enviar ${failedDocs.length} documento(s): ${failedDocs[0]}`,
+            "warning"
+          );
         }
       }
 
@@ -648,6 +767,7 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
       for (const link of pendingLinks) {
         await fetch(`/api/reg/pdi/projects/${savedProjectId}/media-link`, {
           method: "POST",
+          credentials: "same-origin",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             media_type: "document",
@@ -705,6 +825,7 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
       const method = editingTeamId ? "PUT" : "POST";
       const response = await fetch(url, {
         method,
+        credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: teamFormName.trim(),
@@ -712,7 +833,7 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
           curriculum: teamFormCurriculum.trim(),
         }),
       });
-      const json = await response.json();
+      const json = await parseJsonSafe(response);
       if (json.success && json.data) {
         showToast(
           "Sucesso",
@@ -769,6 +890,7 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
       const method = editingCycleId !== null ? "PUT" : "POST";
       const res = await fetch(url, {
         method,
+        credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: trimmedName,
@@ -776,7 +898,7 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
           notes: cycleFormNotes.trim(),
         }),
       });
-      const json = await res.json();
+      const json = await parseJsonSafe(res);
       if (json.success) {
         showToast(
           "Sucesso",
@@ -805,8 +927,11 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
 
     try {
       if (type === "project") {
-        const res = await fetch(`/api/reg/pdi/projects/${id}`, { method: "DELETE" });
-        const json = await res.json();
+        const res = await fetch(`/api/reg/pdi/projects/${id}`, {
+          method: "DELETE",
+          credentials: "same-origin",
+        });
+        const json = await parseJsonSafe(res);
         if (json.success) {
           showToast("Sucesso", "Projeto PDI excluído com sucesso!", "success");
           if (viewingProject?.id === id) setViewingProject(null);
@@ -815,8 +940,11 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
           showToast("Erro", json.error || "Erro ao excluir projeto.", "error");
         }
       } else if (type === "team") {
-        const res = await fetch(`/api/reg/pdi/team/${id}`, { method: "DELETE" });
-        const json = await res.json();
+        const res = await fetch(`/api/reg/pdi/team/${id}`, {
+          method: "DELETE",
+          credentials: "same-origin",
+        });
+        const json = await parseJsonSafe(res);
         if (json.success) {
           showToast("Sucesso", "Membro excluído da Equipe PDI!", "success");
           setFormTeamIds((prev) => prev.filter((x) => x !== id));
@@ -825,10 +953,18 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
           showToast("Erro", json.error || "Erro ao excluir membro.", "error");
         }
       } else if (type === "media") {
-        const res = await fetch(`/api/reg/pdi/media/${id}`, { method: "DELETE" });
-        const json = await res.json();
+        const res = await fetch(`/api/reg/pdi/media/${id}`, {
+          method: "DELETE",
+          credentials: "same-origin",
+        });
+        const json = await parseJsonSafe(res);
         if (json.success) {
           setExistingImages((prev) => prev.filter((img) => img.id !== id));
+          setOriginalImageCaptions((prev) => {
+            const next = { ...prev };
+            delete next[id];
+            return next;
+          });
           setExistingDocuments((prev) => prev.filter((doc) => doc.id !== id));
           showToast("Sucesso", "Arquivo removido com sucesso!", "success");
           await loadAllData();
@@ -836,8 +972,11 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
           showToast("Erro", json.error || "Erro ao remover arquivo.", "error");
         }
       } else if (type === "cycle") {
-        const res = await fetch(`/api/reg/pdi/cycles/${id}`, { method: "DELETE" });
-        const json = await res.json();
+        const res = await fetch(`/api/reg/pdi/cycles/${id}`, {
+          method: "DELETE",
+          credentials: "same-origin",
+        });
+        const json = await parseJsonSafe(res);
         if (json.success) {
           showToast("Sucesso", "Ciclo excluído com sucesso!", "success");
           await loadAllData();
@@ -2391,16 +2530,16 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
                 )}
               </div>
 
-              {/* Section 6: Imagens e Documentos */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                {/* Imagens */}
-                <div className="bg-slate-50/70 border border-slate-200/80 rounded-2xl p-5 space-y-3">
-                  <div className="flex items-center justify-between">
+              {/* Section 6 & 7: Imagens e Documentos empilhados */}
+              <div className="space-y-6">
+                {/* 6. Imagens do Projeto */}
+                <div className="bg-slate-50/70 border border-slate-200/80 rounded-2xl p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <h4 className="text-xs font-black text-slate-700 uppercase tracking-widest flex items-center gap-2">
                       <ImageIcon size={14} className="text-adasa-mid" />
                       6. Imagens do Projeto
                     </h4>
-                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-slate-200 hover:border-indigo-300 text-indigo-700 text-[11px] font-black uppercase cursor-pointer transition">
+                    <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-indigo-50 border border-slate-200 hover:border-indigo-300 text-indigo-700 text-[11px] font-black uppercase cursor-pointer transition">
                       <Upload size={13} /> Enviar Imagens
                       <input
                         type="file"
@@ -2411,52 +2550,141 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
                       />
                     </label>
                   </div>
-                  <p className="text-[11px] text-slate-400">PNG, JPG, WEBP ou GIF (máx. 15 MB por imagem).</p>
+                  <p className="text-[11px] text-slate-400">
+                    PNG, JPG, WEBP ou GIF (máx. 15 MB por imagem). Você pode editar a legenda de cada foto individualmente ou ao salvar o projeto.
+                  </p>
 
-                  <div className="grid grid-cols-3 gap-2.5">
-                    {existingImages.map((img) => (
-                      <div key={img.id} className="relative group rounded-xl overflow-hidden border border-slate-200 aspect-square bg-white">
-                        <img src={img.url} alt={img.file_name} className="w-full h-full object-cover" />
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setDeleteConfirm({ type: "media", id: img.id, label: img.file_name })
-                          }
-                          className="absolute top-1.5 right-1.5 p-1 bg-rose-600 text-white rounded-lg opacity-0 group-hover:opacity-100 transition cursor-pointer"
-                          title="Excluir imagem"
-                        >
-                          <Trash2 size={12} />
-                        </button>
-                      </div>
-                    ))}
-                    {pendingImages.map((img) => (
-                      <div key={img.id} className="relative group rounded-xl overflow-hidden border-2 border-indigo-300 aspect-square bg-white">
-                        <img src={img.previewUrl} alt={img.file.name} className="w-full h-full object-cover" />
-                        <span className="absolute bottom-1 left-1 px-1.5 py-0.5 bg-indigo-600/90 text-white text-[9px] font-black rounded">
-                          NOVA
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            URL.revokeObjectURL(img.previewUrl);
-                            setPendingImages((prev) => prev.filter((x) => x.id !== img.id));
-                          }}
-                          className="absolute top-1.5 right-1.5 p-1 bg-slate-900/80 text-white rounded-lg cursor-pointer"
-                          title="Remover da fila"
-                        >
-                          <X size={12} />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                  {existingImages.length === 0 && pendingImages.length === 0 && (
+                  {existingImages.length === 0 && pendingImages.length === 0 ? (
                     <div className="py-6 text-center border border-dashed border-slate-300 rounded-xl text-xs text-slate-400 font-medium bg-white">
                       Nenhuma imagem anexada.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                      {existingImages.map((img) => {
+                        const savedCaption = originalImageCaptions[img.id] ?? "";
+                        const currentCaption = img.caption ?? "";
+                        const isDirty = currentCaption.trim() !== savedCaption.trim();
+                        return (
+                          <div
+                            key={`existing-${img.id}`}
+                            className="relative group rounded-xl overflow-hidden border border-slate-200 bg-white flex flex-col"
+                          >
+                            <div className="relative">
+                              <img
+                                src={img.url}
+                                alt={currentCaption || img.file_name}
+                                className="w-full h-32 object-cover cursor-pointer"
+                                onClick={() => setLightboxImage(img)}
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDeleteConfirm({
+                                    type: "media",
+                                    id: img.id,
+                                    label: currentCaption.trim() || img.file_name,
+                                  })
+                                }
+                                className="absolute top-2 right-2 p-1.5 bg-rose-600/90 text-white rounded-lg opacity-90 hover:opacity-100 transition cursor-pointer shadow-sm"
+                                title="Excluir imagem salva"
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            </div>
+                            <div className="p-2.5 space-y-1.5 bg-white flex-1 flex flex-col justify-between">
+                              <div className="space-y-1">
+                                <div className="flex items-center justify-between gap-2">
+                                  <label
+                                    htmlFor={`pdi-caption-${img.id}`}
+                                    className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500"
+                                  >
+                                    Legenda da foto
+                                  </label>
+                                  {isDirty && (
+                                    <button
+                                      type="button"
+                                      disabled={savingCaptionId === img.id}
+                                      onClick={() => handleSaveSingleCaption(img)}
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-adasa-mid hover:bg-adasa-hover disabled:opacity-60 text-white text-[10px] font-bold transition-colors cursor-pointer"
+                                      title="Salvar legenda desta foto agora"
+                                    >
+                                      <Check size={10} />
+                                      {savingCaptionId === img.id ? "Salvando..." : "Salvar"}
+                                    </button>
+                                  )}
+                                </div>
+                                <input
+                                  id={`pdi-caption-${img.id}`}
+                                  type="text"
+                                  maxLength={300}
+                                  value={currentCaption}
+                                  onChange={(e) => handleExistingImageCaptionChange(img.id, e.target.value)}
+                                  placeholder="Adicionar legenda da foto..."
+                                  className={`w-full px-2.5 py-1.5 rounded-lg border text-xs font-medium text-slate-800 bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-adasa-mid/30 focus:border-adasa-mid transition-colors ${
+                                    isDirty ? "border-adasa-mid/60" : "border-slate-200"
+                                  }`}
+                                />
+                              </div>
+                              <p className="text-[10px] text-slate-400 truncate" title={img.file_name}>
+                                Arquivo: {img.file_name}
+                              </p>
+                            </div>
+                          </div>
+                        );
+                      })}
+
+                      {pendingImages.map((img) => (
+                        <div
+                          key={img.id}
+                          className="relative rounded-xl overflow-hidden border-2 border-dashed border-adasa-mid/50 bg-blue-50/30 flex flex-col"
+                        >
+                          <div className="relative">
+                            <img
+                              src={img.previewUrl}
+                              alt={img.caption || img.file.name}
+                              className="w-full h-32 object-cover"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                URL.revokeObjectURL(img.previewUrl);
+                                setPendingImages((prev) => prev.filter((x) => x.id !== img.id));
+                              }}
+                              className="absolute top-2 right-2 p-1.5 bg-slate-900/80 text-white rounded-lg cursor-pointer"
+                              title="Cancelar envio desta imagem"
+                            >
+                              <X size={12} />
+                            </button>
+                          </div>
+                          <div className="p-2.5 space-y-1.5 bg-white/90 flex-1 flex flex-col justify-between">
+                            <div className="space-y-1">
+                              <label
+                                htmlFor={`pdi-pending-caption-${img.id}`}
+                                className="block text-[10px] font-extrabold uppercase tracking-wider text-adasa-dark"
+                              >
+                                Legenda (Nova foto)
+                              </label>
+                              <input
+                                id={`pdi-pending-caption-${img.id}`}
+                                type="text"
+                                maxLength={300}
+                                value={img.caption}
+                                onChange={(e) => handlePendingImageCaptionChange(img.id, e.target.value)}
+                                placeholder="Adicionar legenda da foto..."
+                                className="w-full px-2.5 py-1.5 rounded-lg border border-blue-200 text-xs font-medium text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-adasa-mid/30 focus:border-adasa-mid"
+                              />
+                            </div>
+                            <p className="text-[10px] font-semibold text-adasa-mid truncate" title={img.file.name}>
+                              Nova: {img.file.name}
+                            </p>
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   )}
                 </div>
 
-                {/* Documentos (PDF, Excel, PowerPoint, Vídeos) */}
+                {/* 7. Documentos e Vídeos (PDF, Excel, PowerPoint, Vídeos) */}
                 <div className="bg-slate-50/70 border border-slate-200/80 rounded-2xl p-5 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h4 className="text-xs font-black text-slate-700 uppercase tracking-widest flex items-center gap-2">
@@ -2892,17 +3120,27 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
                     <ImageIcon size={14} className="text-indigo-600" />
                     Imagens ({viewingProject.images.length})
                   </h4>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    {viewingProject.images.map((img) => (
-                      <button
-                        type="button"
-                        key={img.id}
-                        onClick={() => setLightboxImage(img)}
-                        className="rounded-2xl overflow-hidden border border-slate-200 aspect-video bg-slate-100 hover:opacity-90 transition cursor-pointer"
-                      >
-                        <img src={img.url} alt={img.file_name} className="w-full h-full object-cover" />
-                      </button>
-                    ))}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    {viewingProject.images.map((img) => {
+                      const label = img.caption?.trim() || img.file_name;
+                      return (
+                        <button
+                          type="button"
+                          key={img.id}
+                          onClick={() => setLightboxImage(img)}
+                          className="rounded-2xl overflow-hidden border border-slate-200 bg-white hover:border-indigo-300 transition cursor-pointer text-left flex flex-col"
+                        >
+                          <div className="aspect-video w-full bg-slate-100 overflow-hidden">
+                            <img src={img.url} alt={label} className="w-full h-full object-cover" />
+                          </div>
+                          <div className="px-3 py-2 bg-white border-t border-slate-100">
+                            <p className="text-xs font-semibold text-slate-700 line-clamp-2" title={label}>
+                              {label}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -3049,10 +3287,15 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
             </button>
             <img
               src={lightboxImage.url}
-              alt={lightboxImage.file_name}
+              alt={lightboxImage.caption?.trim() || lightboxImage.file_name}
               className="max-h-[80vh] rounded-2xl shadow-2xl object-contain bg-black"
             />
-            <p className="text-xs text-white/80 font-semibold mt-3">{lightboxImage.file_name}</p>
+            <p className="text-sm text-white font-semibold mt-3 text-center max-w-2xl">
+              {lightboxImage.caption?.trim() || lightboxImage.file_name}
+            </p>
+            {lightboxImage.caption?.trim() && (
+              <p className="text-[11px] text-white/60 mt-1">{lightboxImage.file_name}</p>
+            )}
           </div>
         </div>
       )}

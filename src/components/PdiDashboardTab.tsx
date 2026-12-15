@@ -1331,24 +1331,37 @@ export function PdiDashboardTab({
                     <h5 className="text-sm font-bold text-slate-900">Acervo e Documentos</h5>
                     {activeProject.images && activeProject.images.length > 0 && (
                       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                        {activeProject.images.map((img) => (
-                          <button
-                            key={img.id}
-                            type="button"
-                            onClick={() =>
-                              setLightboxImage({ url: img.url, title: img.file_name })
-                            }
-                            className="group relative aspect-video rounded-xl overflow-hidden border border-slate-200 bg-slate-100 cursor-pointer"
-                          >
-                            <img
-                              src={img.url}
-                              alt={img.file_name}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
-                            />
-                            <span className="sr-only">Ampliar {img.file_name}</span>
-                          </button>
-                        ))}
+                        {activeProject.images.map((img) => {
+                          const captionLabel = img.caption?.trim() || img.file_name;
+                          return (
+                            <button
+                              key={img.id}
+                              type="button"
+                              onClick={() =>
+                                setLightboxImage({ url: img.url, title: captionLabel })
+                              }
+                              className="group rounded-xl overflow-hidden border border-slate-200 bg-white hover:border-adasa-mid/50 transition-colors cursor-pointer text-left flex flex-col"
+                            >
+                              <div className="relative aspect-video w-full bg-slate-100 overflow-hidden">
+                                <img
+                                  src={img.url}
+                                  alt={captionLabel}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                                />
+                              </div>
+                              {img.caption?.trim() && (
+                                <p
+                                  className="px-2.5 py-1.5 text-[11px] font-medium text-slate-700 line-clamp-2 border-t border-slate-100"
+                                  title={img.caption}
+                                >
+                                  {img.caption}
+                                </p>
+                              )}
+                              <span className="sr-only">Ampliar {captionLabel}</span>
+                            </button>
+                          );
+                        })}
                       </div>
                     )}
                     {activeProject.documents && activeProject.documents.length > 0 && (

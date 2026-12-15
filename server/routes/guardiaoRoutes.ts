@@ -2,7 +2,6 @@ import express from "express";
 import multer from "multer";
 import path from "path";
 import type { Pool, PoolClient } from "pg";
-import { seedGuardiaoInformativo2026 } from "../seeds/guardiaoInformativo2026Seed.js";
 
 const ALLOWED_IMAGE_EXT = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp"]);
 
@@ -94,8 +93,6 @@ export async function ensureGuardiaoTables(client: PoolClient): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_re_guardiao_awards_company ON re_guardiao_awards(company_id);
     CREATE INDEX IF NOT EXISTS idx_re_guardiao_media_award_id ON re_guardiao_media(award_id);
   `);
-
-  await seedGuardiaoInformativo2026(client);
 }
 
 async function fetchHydratedAwards(pool: Pool, singleId?: number) {
@@ -479,6 +476,19 @@ export function createGuardiaoRouter(getDbPool: () => Pool): express.Router {
       if (upd.rows.length === 0) {
         return res.status(404).json({ success: false, error: "Registro não encontrado." });
       }
+
+      if (Array.isArray(req.body?.image_captions)) {
+        for (const item of req.body.image_captions) {
+          const mediaId = parseOptionalInt(item?.id);
+          if (!mediaId) continue;
+          const caption = String(item?.caption ?? "").trim().slice(0, 500);
+          await pool.query(
+            "UPDATE re_guardiao_media SET caption = $1 WHERE id = $2 AND award_id = $3",
+            [caption, mediaId, id]
+          );
+        }
+      }
+
       const hydrated = await fetchHydratedAwards(pool, id);
       res.json({ success: true, data: hydrated[0] });
     } catch (error: any) {
@@ -512,6 +522,20 @@ export function createGuardiaoRouter(getDbPool: () => Pool): express.Router {
       return res.status(400).json({ success: false, error: "Nenhuma imagem enviada." });
     }
 
+    let captionsList: string[] = [];
+    if (typeof req.body?.captions === "string" && req.body.captions.trim()) {
+      try {
+        const parsed = JSON.parse(req.body.captions);
+        if (Array.isArray(parsed)) {
+          captionsList = parsed.map((c) => String(c ?? "").trim().slice(0, 500));
+        }
+      } catch {
+        captionsList = [req.body.captions.trim().slice(0, 500)];
+      }
+    } else if (Array.isArray(req.body?.captions)) {
+      captionsList = req.body.captions.map((c: unknown) => String(c ?? "").trim().slice(0, 500));
+    }
+
     try {
       const pool = getDbPool();
       const exists = await pool.query("SELECT id FROM re_guardiao_awards WHERE id = $1", [awardId]);
@@ -520,7 +544,8 @@ export function createGuardiaoRouter(getDbPool: () => Pool): express.Router {
       }
 
       const inserted: any[] = [];
-      for (const file of files) {
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
         const cleanName = sanitizeFileName(file.originalname);
         const ext = path.extname(cleanName).toLowerCase();
         if (!ALLOWED_IMAGE_EXT.has(ext) || !String(file.mimetype || "").toLowerCase().startsWith("image/")) {
@@ -529,11 +554,12 @@ export function createGuardiaoRouter(getDbPool: () => Pool): express.Router {
             error: `"${cleanName}" não é uma imagem válida (PNG, JPG, WEBP ou GIF).`,
           });
         }
+        const caption = captionsList[i] || "";
         const ins = await pool.query(
-          `INSERT INTO re_guardiao_media (award_id, file_name, mime_type, file_size, file_data)
-           VALUES ($1, $2, $3, $4, $5)
+          `INSERT INTO re_guardiao_media (award_id, file_name, mime_type, file_size, caption, file_data)
+           VALUES ($1, $2, $3, $4, $5, $6)
            RETURNING id, award_id, file_name, mime_type, file_size, caption, created_at`,
-          [awardId, cleanName, file.mimetype || "image/jpeg", file.size, file.buffer]
+          [awardId, cleanName, file.mimetype || "image/jpeg", file.size, caption, file.buffer]
         );
         const row = ins.rows[0];
         inserted.push({
@@ -552,6 +578,42 @@ export function createGuardiaoRouter(getDbPool: () => Pool): express.Router {
     } catch (error: any) {
       console.error("Erro ao enviar imagens do Guardião da Água:", error);
       res.status(500).json({ success: false, error: "Erro ao salvar imagens do sistema." });
+    }
+  });
+
+  router.put("/media/:id", async (req, res) => {
+    const id = parseOptionalInt(req.params.id);
+    if (!id) return res.status(400).json({ success: false, error: "ID de imagem inválido." });
+    try {
+      const caption = String(req.body?.caption ?? "").trim().slice(0, 500);
+      const pool = getDbPool();
+      const upd = await pool.query(
+        `UPDATE re_guardiao_media
+         SET caption = $1
+         WHERE id = $2
+         RETURNING id, award_id, file_name, mime_type, file_size, caption, created_at`,
+        [caption, id]
+      );
+      if (upd.rows.length === 0) {
+        return res.status(404).json({ success: false, error: "Imagem não encontrada." });
+      }
+      const row = upd.rows[0];
+      res.json({
+        success: true,
+        data: {
+          id: Number(row.id),
+          award_id: Number(row.award_id),
+          file_name: row.file_name,
+          mime_type: row.mime_type || "",
+          file_size: Number(row.file_size || 0),
+          caption: row.caption || "",
+          url: `/api/reg/guardiao/media/${row.id}`,
+          created_at: row.created_at,
+        },
+      });
+    } catch (error: any) {
+      console.error("Erro ao atualizar legenda da imagem do Guardião da Água:", error);
+      res.status(500).json({ success: false, error: "Erro ao atualizar legenda da imagem." });
     }
   });
 

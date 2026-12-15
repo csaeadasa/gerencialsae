@@ -9,7 +9,7 @@ import { hashPassword, PASSWORD_HASH_PREFIX, verifyPassword } from "./server/cor
 import { GoogleGenAI, Type } from "@google/genai";
 import { createHash, randomBytes } from "node:crypto";
 import { ACERTAR_API_PREFIX, ACERTAR_MODULE_ID, acertarPermissionAction, createAcertarRouter, runAcertarMigrations, setAcertarConnectionResolver } from "./server/acertar/index.js";
-import { createPdiRouter, ensurePdiTablesAndSeed } from "./server/routes/pdiRoutes.js";
+import { createPdiRouter, ensurePdiTables } from "./server/routes/pdiRoutes.js";
 import { createGuardiaoRouter, ensureGuardiaoTables } from "./server/routes/guardiaoRoutes.js";
 
 export const app = express();
@@ -220,7 +220,7 @@ function getDbPool(): Pool {
       connectionString: normalizedUrl,
       max: Number.isInteger(configuredPoolMax) && configuredPoolMax > 0
         ? configuredPoolMax
-        : process.env.VERCEL ? 1 : 10,
+        : process.env.VERCEL ? 3 : 10,
       connectionTimeoutMillis: 10000,
       idleTimeoutMillis: 30000,
     });
@@ -1907,11 +1907,11 @@ export async function startServer(isVercel = false) {
     }
   } else {
     await runStartupMigration();
-    // Módulo PDI Adasa/Caesb: cria/verifica tabelas re_pdi_* e aplica seed idempotente
+    // Módulo PDI Adasa/Caesb: cria/verifica tabelas re_pdi_* (sem seed automático)
     try {
       const pdiClient = await getDbPool().connect();
       try {
-        await ensurePdiTablesAndSeed(pdiClient);
+        await ensurePdiTables(pdiClient);
       } finally {
         pdiClient.release();
       }

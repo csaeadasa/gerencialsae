@@ -2,7 +2,6 @@ import express from "express";
 import multer from "multer";
 import path from "path";
 import type { Pool, PoolClient } from "pg";
-import { seedPdiRevista2026 } from "../seeds/pdiRevista2026Seed.js";
 
 const ALLOWED_IMAGE_EXT = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp"]);
 const ALLOWED_DOC_EXT = new Set([
@@ -63,7 +62,7 @@ function parseNonNegativeNumber(val: unknown): number {
   return Number(num.toFixed(2));
 }
 
-export async function ensurePdiTablesAndSeed(client: PoolClient): Promise<void> {
+export async function ensurePdiTables(client: PoolClient): Promise<void> {
   await client.query(`
     CREATE TABLE IF NOT EXISTS re_pdi_cycles (
       id SERIAL PRIMARY KEY,
@@ -142,13 +141,6 @@ export async function ensurePdiTablesAndSeed(client: PoolClient): Promise<void> 
     CREATE INDEX IF NOT EXISTS idx_re_pdi_projects_cycle ON re_pdi_projects(cycle);
     CREATE INDEX IF NOT EXISTS idx_re_pdi_media_project_id ON re_pdi_media(project_id);
   `);
-
-  await client.query(`
-    INSERT INTO re_pdi_cycles (name) VALUES ('1° Ciclo'), ('2° Ciclo') ON CONFLICT (name) DO NOTHING;
-    INSERT INTO re_pdi_partners (name) VALUES ('UnB/Finatec'), ('Lactec') ON CONFLICT (name) DO NOTHING;
-  `);
-
-  await seedPdiRevista2026(client);
 }
 
 async function fetchHydratedProjects(pool: Pool, singleId?: number) {
@@ -265,6 +257,40 @@ async function fetchHydratedProjects(pool: Pool, singleId?: number) {
 
 export function createPdiRouter(getDbPool: () => Pool): express.Router {
   const router = express.Router();
+  const initializedPools = new WeakMap<Pool, Promise<void>>();
+
+  async function ensurePoolReady(pool: Pool): Promise<void> {
+    let pending = initializedPools.get(pool);
+    if (!pending) {
+      pending = (async () => {
+        const client = await pool.connect();
+        try {
+          await ensurePdiTables(client);
+        } finally {
+          client.release();
+        }
+      })().catch((err) => {
+        initializedPools.delete(pool);
+        throw err;
+      });
+      initializedPools.set(pool, pending);
+    }
+    await pending;
+  }
+
+  router.use(async (_req, res, next) => {
+    try {
+      const pool = getDbPool();
+      await ensurePoolReady(pool);
+      next();
+    } catch (error: any) {
+      console.error("Erro ao inicializar tabelas do PDI Adasa/Caesb:", error);
+      res.status(500).json({
+        success: false,
+        error: "Erro ao preparar tabelas do PDI Adasa/Caesb no banco de dados.",
+      });
+    }
+  });
 
   const mediaUpload = multer({
     storage: multer.memoryStorage(),
@@ -634,57 +660,63 @@ export function createPdiRouter(getDbPool: () => Pool): express.Router {
       : [];
 
     const pool = getDbPool();
-    const client = await pool.connect();
+    let projectId: number;
     try {
-      await client.query("BEGIN");
-      await client.query("INSERT INTO re_pdi_cycles (name) VALUES ($1) ON CONFLICT (name) DO NOTHING", [cycle]);
-      if (partner) {
-        await client.query("INSERT INTO re_pdi_partners (name) VALUES ($1) ON CONFLICT (name) DO NOTHING", [partner]);
-      }
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query("INSERT INTO re_pdi_cycles (name) VALUES ($1) ON CONFLICT (name) DO NOTHING", [cycle]);
+        if (partner) {
+          await client.query("INSERT INTO re_pdi_partners (name) VALUES ($1) ON CONFLICT (name) DO NOTHING", [partner]);
+        }
 
-      const ins = await client.query(
-        `INSERT INTO re_pdi_projects (
-          cycle, project_name, justification, objectives, results, status, partner,
-          start_year, end_year, duration_years, horizon,
-          physical_execution, pdi_investment, partner_investment, total_investment
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
-        RETURNING id`,
-        [
-          cycle,
-          projectName,
-          String(req.body?.justification || "").trim(),
-          String(req.body?.objectives || "").trim(),
-          String(req.body?.results || "").trim(),
-          String(req.body?.status || "Em Aprovação").trim(),
-          partner,
-          startYear,
-          endYear,
-          durationYears,
-          horizon,
-          physicalExecution,
-          pdiInvestment,
-          partnerInvestment,
-          totalInvestment,
-        ]
-      );
-      const projectId = Number(ins.rows[0].id);
-
-      for (const memberId of teamIds) {
-        await client.query(
-          "INSERT INTO re_pdi_project_team (project_id, team_member_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-          [projectId, memberId]
+        const ins = await client.query(
+          `INSERT INTO re_pdi_projects (
+            cycle, project_name, justification, objectives, results, status, partner,
+            start_year, end_year, duration_years, horizon,
+            physical_execution, pdi_investment, partner_investment, total_investment
+          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+          RETURNING id`,
+          [
+            cycle,
+            projectName,
+            String(req.body?.justification || "").trim(),
+            String(req.body?.objectives || "").trim(),
+            String(req.body?.results || "").trim(),
+            String(req.body?.status || "Em Aprovação").trim(),
+            partner,
+            startYear,
+            endYear,
+            durationYears,
+            horizon,
+            physicalExecution,
+            pdiInvestment,
+            partnerInvestment,
+            totalInvestment,
+          ]
         );
+        projectId = Number(ins.rows[0].id);
+
+        for (const memberId of teamIds) {
+          await client.query(
+            "INSERT INTO re_pdi_project_team (project_id, team_member_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+            [projectId, memberId]
+          );
+        }
+
+        await client.query("COMMIT");
+      } catch (txError) {
+        await client.query("ROLLBACK").catch(() => {});
+        throw txError;
+      } finally {
+        client.release();
       }
 
-      await client.query("COMMIT");
       const hydrated = await fetchHydratedProjects(pool, projectId);
       res.json({ success: true, data: hydrated[0] || { id: projectId } });
     } catch (error: any) {
-      await client.query("ROLLBACK").catch(() => {});
       console.error("Erro ao cadastrar projeto PDI:", error);
       res.status(500).json({ success: false, error: "Erro ao cadastrar projeto PDI." });
-    } finally {
-      client.release();
     }
   });
 
@@ -721,63 +753,85 @@ export function createPdiRouter(getDbPool: () => Pool): express.Router {
       : [];
 
     const pool = getDbPool();
-    const client = await pool.connect();
+    let notFound = false;
     try {
-      await client.query("BEGIN");
-      await client.query("INSERT INTO re_pdi_cycles (name) VALUES ($1) ON CONFLICT (name) DO NOTHING", [cycle]);
-      if (partner) {
-        await client.query("INSERT INTO re_pdi_partners (name) VALUES ($1) ON CONFLICT (name) DO NOTHING", [partner]);
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query("INSERT INTO re_pdi_cycles (name) VALUES ($1) ON CONFLICT (name) DO NOTHING", [cycle]);
+        if (partner) {
+          await client.query("INSERT INTO re_pdi_partners (name) VALUES ($1) ON CONFLICT (name) DO NOTHING", [partner]);
+        }
+
+        const upd = await client.query(
+          `UPDATE re_pdi_projects
+           SET cycle = $1, project_name = $2, justification = $3, objectives = $4, results = $5,
+               status = $6, partner = $7, start_year = $8, end_year = $9, duration_years = $10,
+               horizon = $11, physical_execution = $12, pdi_investment = $13,
+               partner_investment = $14, total_investment = $15, updated_at = NOW()
+           WHERE id = $16
+           RETURNING id`,
+          [
+            cycle,
+            projectName,
+            String(req.body?.justification || "").trim(),
+            String(req.body?.objectives || "").trim(),
+            String(req.body?.results || "").trim(),
+            String(req.body?.status || "Em Aprovação").trim(),
+            partner,
+            startYear,
+            endYear,
+            durationYears,
+            horizon,
+            physicalExecution,
+            pdiInvestment,
+            partnerInvestment,
+            totalInvestment,
+            id,
+          ]
+        );
+        if (upd.rows.length === 0) {
+          await client.query("ROLLBACK");
+          notFound = true;
+        } else {
+          await client.query("DELETE FROM re_pdi_project_team WHERE project_id = $1", [id]);
+          for (const memberId of teamIds) {
+            await client.query(
+              "INSERT INTO re_pdi_project_team (project_id, team_member_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+              [id, memberId]
+            );
+          }
+
+          if (Array.isArray(req.body?.image_captions)) {
+            for (const item of req.body.image_captions) {
+              const mediaId = parseOptionalInt(item?.id);
+              if (!mediaId) continue;
+              const caption = String(item?.caption ?? "").trim().slice(0, 500);
+              await client.query(
+                "UPDATE re_pdi_media SET caption = $1 WHERE id = $2 AND project_id = $3",
+                [caption, mediaId, id]
+              );
+            }
+          }
+
+          await client.query("COMMIT");
+        }
+      } catch (txError) {
+        await client.query("ROLLBACK").catch(() => {});
+        throw txError;
+      } finally {
+        client.release();
       }
 
-      const upd = await client.query(
-        `UPDATE re_pdi_projects
-         SET cycle = $1, project_name = $2, justification = $3, objectives = $4, results = $5,
-             status = $6, partner = $7, start_year = $8, end_year = $9, duration_years = $10,
-             horizon = $11, physical_execution = $12, pdi_investment = $13,
-             partner_investment = $14, total_investment = $15, updated_at = NOW()
-         WHERE id = $16
-         RETURNING id`,
-        [
-          cycle,
-          projectName,
-          String(req.body?.justification || "").trim(),
-          String(req.body?.objectives || "").trim(),
-          String(req.body?.results || "").trim(),
-          String(req.body?.status || "Em Aprovação").trim(),
-          partner,
-          startYear,
-          endYear,
-          durationYears,
-          horizon,
-          physicalExecution,
-          pdiInvestment,
-          partnerInvestment,
-          totalInvestment,
-          id,
-        ]
-      );
-      if (upd.rows.length === 0) {
-        await client.query("ROLLBACK");
+      if (notFound) {
         return res.status(404).json({ success: false, error: "Projeto PDI não encontrado." });
       }
 
-      await client.query("DELETE FROM re_pdi_project_team WHERE project_id = $1", [id]);
-      for (const memberId of teamIds) {
-        await client.query(
-          "INSERT INTO re_pdi_project_team (project_id, team_member_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-          [id, memberId]
-        );
-      }
-
-      await client.query("COMMIT");
       const hydrated = await fetchHydratedProjects(pool, id);
       res.json({ success: true, data: hydrated[0] });
     } catch (error: any) {
-      await client.query("ROLLBACK").catch(() => {});
       console.error("Erro ao atualizar projeto PDI:", error);
       res.status(500).json({ success: false, error: "Erro ao atualizar projeto PDI." });
-    } finally {
-      client.release();
     }
   });
 
@@ -805,6 +859,20 @@ export function createPdiRouter(getDbPool: () => Pool): express.Router {
       return res.status(400).json({ success: false, error: "Nenhum arquivo enviado." });
     }
 
+    let captionsList: string[] = [];
+    if (typeof req.body?.captions === "string" && req.body.captions.trim()) {
+      try {
+        const parsed = JSON.parse(req.body.captions);
+        if (Array.isArray(parsed)) {
+          captionsList = parsed.map((c) => String(c ?? "").trim().slice(0, 500));
+        }
+      } catch {
+        captionsList = [req.body.captions.trim().slice(0, 500)];
+      }
+    } else if (Array.isArray(req.body?.captions)) {
+      captionsList = req.body.captions.map((c: unknown) => String(c ?? "").trim().slice(0, 500));
+    }
+
     try {
       const pool = getDbPool();
       const exists = await pool.query("SELECT id FROM re_pdi_projects WHERE id = $1", [projectId]);
@@ -813,7 +881,8 @@ export function createPdiRouter(getDbPool: () => Pool): express.Router {
       }
 
       const inserted: any[] = [];
-      for (const file of files) {
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
         const cleanName = sanitizeFileName(file.originalname);
         const ext = path.extname(cleanName).toLowerCase();
         const allowed = mediaType === "image" ? ALLOWED_IMAGE_EXT : ALLOWED_DOC_EXT;
@@ -824,12 +893,22 @@ export function createPdiRouter(getDbPool: () => Pool): express.Router {
           });
         }
         const category = inferFileCategory(cleanName, file.mimetype, mediaType);
+        const caption = captionsList[i] || "";
         const ins = await pool.query(
           `INSERT INTO re_pdi_media (
-            project_id, media_type, file_name, mime_type, file_size, file_category, file_data
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+            project_id, media_type, file_name, mime_type, file_size, file_category, caption, file_data
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
           RETURNING id, project_id, media_type, file_name, mime_type, file_size, file_category, external_url, caption, created_at`,
-          [projectId, mediaType, cleanName, file.mimetype || "application/octet-stream", file.size, category, file.buffer]
+          [
+            projectId,
+            mediaType,
+            cleanName,
+            file.mimetype || "application/octet-stream",
+            file.size,
+            category,
+            caption,
+            file.buffer,
+          ]
         );
         const row = ins.rows[0];
         inserted.push({
@@ -944,6 +1023,46 @@ export function createPdiRouter(getDbPool: () => Pool): express.Router {
     } catch (error: any) {
       console.error("Erro ao baixar mídia PDI:", error);
       res.status(500).json({ success: false, error: "Erro ao recuperar arquivo." });
+    }
+  });
+
+  router.put("/media/:id", async (req, res) => {
+    const id = parseOptionalInt(req.params.id);
+    if (!id) return res.status(400).json({ success: false, error: "ID de mídia inválido." });
+
+    try {
+      const caption = String(req.body?.caption ?? "").trim().slice(0, 500);
+      const pool = getDbPool();
+      const upd = await pool.query(
+        `UPDATE re_pdi_media
+         SET caption = $1
+         WHERE id = $2
+         RETURNING id, project_id, media_type, file_name, mime_type, file_size, file_category, external_url, caption, created_at`,
+        [caption, id]
+      );
+      if (upd.rows.length === 0) {
+        return res.status(404).json({ success: false, error: "Arquivo não encontrado." });
+      }
+      const row = upd.rows[0];
+      res.json({
+        success: true,
+        data: {
+          id: Number(row.id),
+          project_id: Number(row.project_id),
+          media_type: row.media_type === "image" ? "image" : "document",
+          file_name: row.file_name,
+          mime_type: row.mime_type || "",
+          file_size: Number(row.file_size || 0),
+          file_category: row.file_category || inferFileCategory(row.file_name, row.mime_type, row.media_type),
+          external_url: row.external_url || null,
+          url: row.external_url || `/api/reg/pdi/media/${row.id}`,
+          caption: row.caption || "",
+          created_at: row.created_at,
+        },
+      });
+    } catch (error: any) {
+      console.error("Erro ao atualizar legenda da mídia PDI:", error);
+      res.status(500).json({ success: false, error: "Erro ao atualizar legenda da imagem." });
     }
   });
 

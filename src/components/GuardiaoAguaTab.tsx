@@ -1,5 +1,5 @@
 import * as React from "react";
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useState, useEffect, useMemo } from "react";
 import {
   Plus,
   Edit2,
@@ -7,7 +7,6 @@ import {
   Search,
   X,
   Download,
-  ChevronDown,
   ArrowUpDown,
   ArrowDown,
   ArrowUp,
@@ -180,12 +179,14 @@ export function GuardiaoAguaTab({ showToast }: GuardiaoAguaTabProps) {
   const [formTreatmentTechnology, setFormTreatmentTechnology] = useState("");
   const [formImplementationDate, setFormImplementationDate] = useState("");
   const [formCompanyId, setFormCompanyId] = useState<string>("");
-  const [isSourcesDropdownOpen, setIsSourcesDropdownOpen] = useState(false);
-  const sourcesDropdownRef = useRef<HTMLDivElement | null>(null);
 
   // Images state inside award modal
   const [existingImages, setExistingImages] = useState<GuardiaoImageItem[]>([]);
-  const [pendingImages, setPendingImages] = useState<{ id: string; file: File; previewUrl: string }[]>([]);
+  const [originalImageCaptions, setOriginalImageCaptions] = useState<Record<number, string>>({});
+  const [savingCaptionId, setSavingCaptionId] = useState<number | null>(null);
+  const [pendingImages, setPendingImages] = useState<
+    { id: string; file: File; previewUrl: string; caption: string }[]
+  >([]);
 
   // Company Form Modal State
   const [isCompanyModalOpen, setIsCompanyModalOpen] = useState(false);
@@ -242,17 +243,6 @@ export function GuardiaoAguaTab({ showToast }: GuardiaoAguaTabProps) {
     loadAllData();
   }, []);
 
-  // Close alternative sources multi-select dropdown on outside click
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (sourcesDropdownRef.current && !sourcesDropdownRef.current.contains(event.target as Node)) {
-        setIsSourcesDropdownOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
-
   const clearPendingImages = () => {
     pendingImages.forEach((p) => URL.revokeObjectURL(p.previewUrl));
     setPendingImages([]);
@@ -293,7 +283,7 @@ export function GuardiaoAguaTab({ showToast }: GuardiaoAguaTabProps) {
     setFormImplementationDate("");
     setFormCompanyId("");
     setExistingImages([]);
-    setIsSourcesDropdownOpen(false);
+    setOriginalImageCaptions({});
     setIsAwardModalOpen(true);
   };
 
@@ -311,9 +301,63 @@ export function GuardiaoAguaTab({ showToast }: GuardiaoAguaTabProps) {
     setFormTreatmentTechnology(award.treatment_technology || "");
     setFormImplementationDate(award.implementation_date || "");
     setFormCompanyId(award.company_id ? String(award.company_id) : "");
-    setExistingImages(award.images || []);
-    setIsSourcesDropdownOpen(false);
+    const imgs = (award.images || []).map((img) => ({ ...img, caption: img.caption || "" }));
+    setExistingImages(imgs);
+    const captionMap: Record<number, string> = {};
+    imgs.forEach((img) => {
+      captionMap[img.id] = img.caption || "";
+    });
+    setOriginalImageCaptions(captionMap);
     setIsAwardModalOpen(true);
+  };
+
+  const handleExistingImageCaptionChange = (imgId: number, value: string) => {
+    setExistingImages((prev) =>
+      prev.map((img) => (img.id === imgId ? { ...img, caption: value } : img))
+    );
+  };
+
+  const handlePendingImageCaptionChange = (pendingId: string, value: string) => {
+    setPendingImages((prev) =>
+      prev.map((item) => (item.id === pendingId ? { ...item, caption: value } : item))
+    );
+  };
+
+  const handleSaveSingleCaption = async (img: GuardiaoImageItem) => {
+    setSavingCaptionId(img.id);
+    try {
+      const caption = (img.caption || "").trim();
+      const res = await fetch(`/api/reg/guardiao/media/${img.id}`, {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ caption }),
+      });
+      const json = await res.json();
+      if (json.success) {
+        setExistingImages((prev) =>
+          prev.map((item) => (item.id === img.id ? { ...item, caption } : item))
+        );
+        setOriginalImageCaptions((prev) => ({ ...prev, [img.id]: caption }));
+        setAwards((prev) =>
+          prev.map((award) =>
+            award.id === img.award_id
+              ? {
+                  ...award,
+                  images: award.images.map((m) => (m.id === img.id ? { ...m, caption } : m)),
+                }
+              : award
+          )
+        );
+        showToast("Legenda salva", "A legenda da foto foi atualizada com sucesso.", "success");
+      } else {
+        showToast("Erro", json.error || "Não foi possível salvar a legenda da foto.", "error");
+      }
+    } catch {
+      showToast("Erro", "Falha ao atualizar a legenda da foto.", "error");
+    } finally {
+      setSavingCaptionId(null);
+    }
   };
 
   // Queue images
@@ -321,7 +365,7 @@ export function GuardiaoAguaTab({ showToast }: GuardiaoAguaTabProps) {
     const files: File[] = e.target.files ? Array.from(e.target.files) : [];
     if (files.length === 0) return;
 
-    const valid: { id: string; file: File; previewUrl: string }[] = [];
+    const valid: { id: string; file: File; previewUrl: string; caption: string }[] = [];
     for (const file of files) {
       if (!/^image\/(png|jpe?g|gif|webp)$/i.test(file.type)) {
         showToast("Formato não suportado", `"${file.name}" não é uma imagem válida (PNG, JPG, WEBP ou GIF).`, "warning");
@@ -335,6 +379,7 @@ export function GuardiaoAguaTab({ showToast }: GuardiaoAguaTabProps) {
         id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
         file,
         previewUrl: URL.createObjectURL(file),
+        caption: "",
       });
     }
     if (valid.length > 0) {
@@ -370,6 +415,14 @@ export function GuardiaoAguaTab({ showToast }: GuardiaoAguaTabProps) {
         treatment_technology: formTreatmentTechnology.trim(),
         implementation_date: formImplementationDate.trim(),
         company_id: formCompanyId ? Number(formCompanyId) : null,
+        ...(editingAwardId
+          ? {
+              image_captions: existingImages.map((img) => ({
+                id: img.id,
+                caption: (img.caption || "").trim(),
+              })),
+            }
+          : {}),
       };
 
       const url = editingAwardId
@@ -395,6 +448,10 @@ export function GuardiaoAguaTab({ showToast }: GuardiaoAguaTabProps) {
       if (pendingImages.length > 0) {
         const imgForm = new FormData();
         pendingImages.forEach((p) => imgForm.append("files", p.file));
+        imgForm.append(
+          "captions",
+          JSON.stringify(pendingImages.map((p) => (p.caption || "").trim()))
+        );
         const uploadRes = await fetch(`/api/reg/guardiao/awards/${savedAwardId}/images`, {
           method: "POST",
           credentials: "same-origin",
@@ -1433,79 +1490,39 @@ export function GuardiaoAguaTab({ showToast }: GuardiaoAguaTabProps) {
                   />
                 </div>
 
-                {/* Fonte alternativa (multi-select combobox) */}
-                <div ref={sourcesDropdownRef} className="relative">
-                  <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-600 mb-1.5">
-                    Fonte alternativa (selecione uma ou mais opções)
+                {/* Fonte alternativa (multi-select checklist igual a Usos Não Potáveis) */}
+                <div>
+                  <label className="block text-[11px] font-extrabold uppercase tracking-wider text-slate-600 mb-2">
+                    Fonte Alternativa ({formAlternativeSources.length} selecionada{formAlternativeSources.length === 1 ? "" : "s"})
                   </label>
-                  <button
-                    type="button"
-                    onClick={() => setIsSourcesDropdownOpen((prev) => !prev)}
-                    className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl text-sm font-medium text-slate-800 flex items-center justify-between gap-2 focus:outline-none focus:ring-2 focus:ring-adasa-mid/30 focus:border-adasa-mid cursor-pointer"
-                  >
-                    <span className="truncate text-left">
-                      {formAlternativeSources.length > 0
-                        ? formAlternativeSources.join(" · ")
-                        : "Selecione as fontes alternativas..."}
-                    </span>
-                    <ChevronDown
-                      size={16}
-                      className={`text-slate-400 transition-transform shrink-0 ${
-                        isSourcesDropdownOpen ? "rotate-180" : ""
-                      }`}
-                    />
-                  </button>
-
-                  {isSourcesDropdownOpen && (
-                    <div className="absolute z-30 mt-1.5 w-full bg-white rounded-xl border border-slate-200 shadow-lg p-2 space-y-1">
-                      {ALTERNATIVE_SOURCE_OPTIONS.map((source) => {
-                        const checked = formAlternativeSources.includes(source);
-                        return (
-                          <button
-                            key={source}
-                            type="button"
-                            onClick={() => toggleAlternativeSource(source)}
-                            className={`w-full px-3 py-2 rounded-lg text-xs font-semibold flex items-center justify-between transition-colors cursor-pointer ${
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                    {ALTERNATIVE_SOURCE_OPTIONS.map((source) => {
+                      const checked = formAlternativeSources.includes(source);
+                      return (
+                        <button
+                          key={source}
+                          type="button"
+                          onClick={() => toggleAlternativeSource(source)}
+                          className={`text-left px-3 py-2.5 rounded-xl border text-xs font-semibold flex items-start gap-2.5 transition-colors cursor-pointer ${
+                            checked
+                              ? "bg-blue-50/70 border-adasa-mid text-adasa-dark"
+                              : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
+                          }`}
+                        >
+                          <span
+                            className={`mt-0.5 w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
                               checked
-                                ? "bg-blue-50 text-adasa-dark"
-                                : "text-slate-700 hover:bg-slate-50"
+                                ? "bg-adasa-mid border-adasa-mid text-white"
+                                : "border-slate-300 bg-white"
                             }`}
                           >
-                            <span>{source}</span>
-                            <span
-                              className={`w-4 h-4 rounded border flex items-center justify-center ${
-                                checked
-                                  ? "bg-adasa-mid border-adasa-mid text-white"
-                                  : "border-slate-300 bg-white"
-                              }`}
-                            >
-                              {checked && <Check size={11} />}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {formAlternativeSources.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 mt-2">
-                      {formAlternativeSources.map((src) => (
-                        <span
-                          key={src}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-50 text-sky-800 border border-sky-200 text-xs font-bold"
-                        >
-                          {src}
-                          <button
-                            type="button"
-                            onClick={() => toggleAlternativeSource(src)}
-                            className="hover:text-red-600 cursor-pointer"
-                          >
-                            <X size={12} />
-                          </button>
-                        </span>
-                      ))}
-                    </div>
-                  )}
+                            {checked && <Check size={11} />}
+                          </span>
+                          <span className="leading-snug">{source}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 {/* Uso Não Potáveis (multi-select checklist) */}
@@ -1623,62 +1640,130 @@ export function GuardiaoAguaTab({ showToast }: GuardiaoAguaTabProps) {
                     Nenhuma imagem adicionada. Você pode anexar uma ou mais fotos do sistema (PNG, JPG, WEBP ou GIF até 15 MB).
                   </p>
                 ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-                    {existingImages.map((img) => (
-                      <div
-                        key={`existing-${img.id}`}
-                        className="relative group rounded-xl overflow-hidden border border-slate-200 bg-white"
-                      >
-                        <img
-                          src={img.url}
-                          alt={img.file_name}
-                          className="w-full h-28 object-cover cursor-pointer"
-                          onClick={() => setLightboxImage({ url: img.url, name: img.file_name })}
-                        />
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setDeleteConfirm({
-                              type: "image",
-                              id: img.id,
-                              label: img.file_name,
-                            })
-                          }
-                          title="Remover imagem salva"
-                          className="absolute top-1.5 right-1.5 p-1.5 rounded-lg bg-red-600/90 text-white opacity-90 hover:opacity-100 cursor-pointer"
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                    {existingImages.map((img) => {
+                      const savedCaption = originalImageCaptions[img.id] ?? "";
+                      const currentCaption = img.caption ?? "";
+                      const isDirty = currentCaption.trim() !== savedCaption.trim();
+                      return (
+                        <div
+                          key={`existing-${img.id}`}
+                          className="relative group rounded-xl overflow-hidden border border-slate-200 bg-white flex flex-col"
                         >
-                          <Trash2 size={12} />
-                        </button>
-                        <p className="px-2 py-1 text-[10px] font-medium text-slate-600 truncate">
-                          {img.file_name}
-                        </p>
-                      </div>
-                    ))}
+                          <div className="relative">
+                            <img
+                              src={img.url}
+                              alt={currentCaption || img.file_name}
+                              className="w-full h-32 object-cover cursor-pointer"
+                              onClick={() =>
+                                setLightboxImage({
+                                  url: img.url,
+                                  name: currentCaption.trim() || img.file_name,
+                                })
+                              }
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDeleteConfirm({
+                                  type: "image",
+                                  id: img.id,
+                                  label: currentCaption.trim() || img.file_name,
+                                })
+                              }
+                              title="Remover imagem salva"
+                              className="absolute top-2 right-2 p-1.5 rounded-lg bg-red-600/90 text-white opacity-90 hover:opacity-100 cursor-pointer shadow-sm"
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+                          <div className="p-2.5 space-y-1.5 bg-white flex-1 flex flex-col justify-between">
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <label
+                                  htmlFor={`guardiao-caption-${img.id}`}
+                                  className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500"
+                                >
+                                  Legenda da foto
+                                </label>
+                                {isDirty && (
+                                  <button
+                                    type="button"
+                                    disabled={savingCaptionId === img.id}
+                                    onClick={() => handleSaveSingleCaption(img)}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-adasa-mid hover:bg-adasa-hover disabled:opacity-60 text-white text-[10px] font-bold transition-colors cursor-pointer"
+                                    title="Salvar legenda desta foto agora"
+                                  >
+                                    <Check size={10} />
+                                    {savingCaptionId === img.id ? "Salvando..." : "Salvar"}
+                                  </button>
+                                )}
+                              </div>
+                              <input
+                                id={`guardiao-caption-${img.id}`}
+                                type="text"
+                                maxLength={300}
+                                value={currentCaption}
+                                onChange={(e) => handleExistingImageCaptionChange(img.id, e.target.value)}
+                                placeholder="Adicionar legenda da foto..."
+                                className={`w-full px-2.5 py-1.5 rounded-lg border text-xs font-medium text-slate-800 bg-slate-50/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-adasa-mid/30 focus:border-adasa-mid transition-colors ${
+                                  isDirty ? "border-adasa-mid/60" : "border-slate-200"
+                                }`}
+                              />
+                            </div>
+                            <p className="text-[10px] text-slate-400 truncate" title={img.file_name}>
+                              Arquivo: {img.file_name}
+                            </p>
+                          </div>
+                        </div>
+                      );
+                    })}
 
                     {pendingImages.map((item) => (
                       <div
                         key={item.id}
-                        className="relative rounded-xl overflow-hidden border-2 border-dashed border-adasa-mid/50 bg-blue-50/30"
+                        className="relative rounded-xl overflow-hidden border-2 border-dashed border-adasa-mid/50 bg-blue-50/30 flex flex-col"
                       >
-                        <img
-                          src={item.previewUrl}
-                          alt={item.file.name}
-                          className="w-full h-28 object-cover"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            URL.revokeObjectURL(item.previewUrl);
-                            setPendingImages((prev) => prev.filter((p) => p.id !== item.id));
-                          }}
-                          title="Cancelar envio desta imagem"
-                          className="absolute top-1.5 right-1.5 p-1.5 rounded-lg bg-slate-900/80 text-white cursor-pointer"
-                        >
-                          <X size={12} />
-                        </button>
-                        <p className="px-2 py-1 text-[10px] font-bold text-adasa-dark truncate">
-                          Nova: {item.file.name}
-                        </p>
+                        <div className="relative">
+                          <img
+                            src={item.previewUrl}
+                            alt={item.caption || item.file.name}
+                            className="w-full h-32 object-cover"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              URL.revokeObjectURL(item.previewUrl);
+                              setPendingImages((prev) => prev.filter((p) => p.id !== item.id));
+                            }}
+                            title="Cancelar envio desta imagem"
+                            className="absolute top-2 right-2 p-1.5 rounded-lg bg-slate-900/80 text-white cursor-pointer"
+                          >
+                            <X size={12} />
+                          </button>
+                        </div>
+                        <div className="p-2.5 space-y-1.5 bg-white/90 flex-1 flex flex-col justify-between">
+                          <div className="space-y-1">
+                            <label
+                              htmlFor={`guardiao-pending-caption-${item.id}`}
+                              className="block text-[10px] font-extrabold uppercase tracking-wider text-adasa-dark"
+                            >
+                              Legenda (Nova foto)
+                            </label>
+                            <input
+                              id={`guardiao-pending-caption-${item.id}`}
+                              type="text"
+                              maxLength={300}
+                              value={item.caption}
+                              onChange={(e) => handlePendingImageCaptionChange(item.id, e.target.value)}
+                              placeholder="Adicionar legenda da foto..."
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-blue-200 text-xs font-medium text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-adasa-mid/30 focus:border-adasa-mid"
+                            />
+                          </div>
+                          <p className="text-[10px] font-semibold text-adasa-mid truncate" title={item.file.name}>
+                            Nova: {item.file.name}
+                          </p>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -2004,23 +2089,26 @@ export function GuardiaoAguaTab({ showToast }: GuardiaoAguaTabProps) {
                     Imagens do Sistema ({viewingAward.images.length})
                   </h5>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                    {viewingAward.images.map((img) => (
-                      <button
-                        key={img.id}
-                        type="button"
-                        onClick={() => setLightboxImage({ url: img.url, name: img.file_name })}
-                        className="group rounded-2xl overflow-hidden border border-slate-200 bg-slate-50 text-left cursor-pointer"
-                      >
-                        <img
-                          src={img.url}
-                          alt={img.file_name}
-                          className="w-full h-36 object-cover group-hover:scale-105 transition-transform duration-300"
-                        />
-                        <p className="px-3 py-2 text-[11px] font-semibold text-slate-600 truncate">
-                          {img.file_name}
-                        </p>
-                      </button>
-                    ))}
+                    {viewingAward.images.map((img) => {
+                      const displayLabel = img.caption?.trim() || img.file_name;
+                      return (
+                        <button
+                          key={img.id}
+                          type="button"
+                          onClick={() => setLightboxImage({ url: img.url, name: displayLabel })}
+                          className="group rounded-2xl overflow-hidden border border-slate-200 bg-slate-50 text-left cursor-pointer"
+                        >
+                          <img
+                            src={img.url}
+                            alt={displayLabel}
+                            className="w-full h-36 object-cover group-hover:scale-105 transition-transform duration-300"
+                          />
+                          <p className="px-3 py-2 text-[11px] font-semibold text-slate-700 line-clamp-2" title={displayLabel}>
+                            {displayLabel}
+                          </p>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}
