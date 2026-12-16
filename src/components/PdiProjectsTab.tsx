@@ -38,9 +38,30 @@ export interface PdiOption {
   name: string;
 }
 
+export interface PdiCycleResolution {
+  id: number;
+  especie: string;
+  numero: number | null;
+  ano: number | null;
+  data?: string;
+  ementa?: string;
+  situacao?: string;
+  link?: string;
+}
+
 export interface PdiCycle extends PdiOption {
   management_resource: number;
   notes?: string;
+  resolution_id?: number | null;
+  resolution?: PdiCycleResolution | null;
+}
+
+export interface PdiProgramResolution {
+  link_id: number;
+  resolution_id: number;
+  notes?: string;
+  created_at?: string;
+  resolution: PdiCycleResolution;
 }
 
 export interface PdiTeamMember {
@@ -86,6 +107,7 @@ export interface PdiProject {
   team_members: PdiTeamMember[];
   images: PdiMediaItem[];
   documents: PdiMediaItem[];
+  cycle_resolution?: PdiCycleResolution | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -174,6 +196,13 @@ function isSafeExternalUrl(url: string | null | undefined): boolean {
   }
 }
 
+export function formatPdiResolutionTitle(res: PdiCycleResolution): string {
+  const especie = (res.especie || "Resolução").trim();
+  const numPart = res.numero !== null && res.numero !== undefined ? `nº ${res.numero}` : "";
+  const anoPart = res.ano !== null && res.ano !== undefined ? `/${res.ano}` : "";
+  return `${especie}${numPart ? ` ${numPart}` : ""}${anoPart}`.trim();
+}
+
 function getStatusBadgeClasses(status: string): string {
   switch (status) {
     case "Concluído":
@@ -229,6 +258,8 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
   const [teamMembers, setTeamMembers] = useState<PdiTeamMember[]>([]);
   const [cycles, setCycles] = useState<PdiCycle[]>([]);
   const [partners, setPartners] = useState<PdiOption[]>([]);
+  const [resolutions, setResolutions] = useState<PdiCycleResolution[]>([]);
+  const [programResolutions, setProgramResolutions] = useState<PdiProgramResolution[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
   // Project filters & sorting
@@ -311,10 +342,19 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
     formatCurrencyInputBRL(0)
   );
   const [cycleFormNotes, setCycleFormNotes] = useState("");
+  const [cycleFormResolutionId, setCycleFormResolutionId] = useState<string>("");
+  const [cycleResolutionSearch, setCycleResolutionSearch] = useState("");
+
+  // Program-level Resolutions (normas gerais do programa PDI)
+  const [isAddingProgramResolution, setIsAddingProgramResolution] = useState(false);
+  const [programResSearch, setProgramResSearch] = useState("");
+  const [programResSelectedId, setProgramResSelectedId] = useState<string>("");
+  const [programResNotes, setProgramResNotes] = useState("");
+  const [isSavingProgramRes, setIsSavingProgramRes] = useState(false);
 
   // In-app delete confirmation modal
   const [deleteConfirm, setDeleteConfirm] = useState<{
-    type: "project" | "team" | "media" | "cycle";
+    type: "project" | "team" | "media" | "cycle" | "program_resolution";
     id: number;
     label: string;
   } | null>(null);
@@ -341,15 +381,17 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
   const loadAllData = async () => {
     setIsLoading(true);
     try {
-      const [projRes, teamRes, optRes] = await Promise.all([
+      const [projRes, teamRes, optRes, resolutionsRes] = await Promise.all([
         fetch("/api/reg/pdi/projects", { credentials: "same-origin" }),
         fetch("/api/reg/pdi/team", { credentials: "same-origin" }),
         fetch("/api/reg/pdi/options", { credentials: "same-origin" }),
+        fetch("/api/resolutions", { credentials: "same-origin" }).catch(() => null),
       ]);
-      const [projJson, teamJson, optJson] = await Promise.all([
+      const [projJson, teamJson, optJson, resJson] = await Promise.all([
         parseJsonSafe(projRes),
         parseJsonSafe(teamRes),
         parseJsonSafe(optRes),
+        resolutionsRes ? parseJsonSafe(resolutionsRes) : Promise.resolve({ success: false, data: [] }),
       ]);
 
       if (projJson.success) setProjects(projJson.data || []);
@@ -364,12 +406,36 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
               name: c.name,
               management_resource: Number(c.management_resource || 0),
               notes: c.notes || "",
+              resolution_id: c.resolution_id ?? null,
+              resolution: c.resolution || null,
             }))
           );
         }
         if (Array.isArray(optJson.data.partners)) {
           setPartners(optJson.data.partners);
         }
+        if (Array.isArray(optJson.data.program_resolutions)) {
+          setProgramResolutions(optJson.data.program_resolutions);
+        }
+      }
+      if (resJson?.success && Array.isArray(resJson.data)) {
+        const normalizedResolutions: PdiCycleResolution[] = resJson.data
+          .map((r: any) => ({
+            id: Number(r.id),
+            especie: r.especie || "Resolução",
+            numero: r.numero !== null && r.numero !== undefined ? Number(r.numero) : null,
+            ano: r.ano !== null && r.ano !== undefined ? Number(r.ano) : null,
+            data: r.data || "",
+            ementa: r.ementa || "",
+            situacao: r.situacao || "",
+            link: r.link || "",
+          }))
+          .sort((a: PdiCycleResolution, b: PdiCycleResolution) => {
+            const yearDiff = Number(b.ano || 0) - Number(a.ano || 0);
+            if (yearDiff !== 0) return yearDiff;
+            return Number(b.numero || 0) - Number(a.numero || 0);
+          });
+        setResolutions(normalizedResolutions);
       }
     } catch (error) {
       console.error("Erro ao carregar módulo PDI:", error);
@@ -899,6 +965,8 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
     setCycleFormName("");
     setCycleFormManagementResource(formatCurrencyInputBRL(0));
     setCycleFormNotes("");
+    setCycleFormResolutionId("");
+    setCycleResolutionSearch("");
     setIsCycleModalOpen(true);
   };
 
@@ -907,6 +975,8 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
     setCycleFormName(cycle.name || "");
     setCycleFormManagementResource(formatCurrencyInputBRL(cycle.management_resource ?? 0));
     setCycleFormNotes(cycle.notes || "");
+    setCycleFormResolutionId(cycle.resolution_id ? String(cycle.resolution_id) : "");
+    setCycleResolutionSearch("");
     setIsCycleModalOpen(true);
   };
 
@@ -935,6 +1005,7 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
           name: trimmedName,
           management_resource: Number(parsedVal.toFixed(2)),
           notes: cycleFormNotes.trim(),
+          resolution_id: cycleFormResolutionId ? Number(cycleFormResolutionId) : null,
         }),
       });
       const json = await parseJsonSafe(res);
@@ -942,7 +1013,7 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
         showToast(
           "Sucesso",
           editingCycleId !== null
-            ? "Recurso de gerenciamento do ciclo atualizado com sucesso!"
+            ? "Ciclo e recurso de gerenciamento atualizados com sucesso!"
             : "Ciclo e recurso de gerenciamento cadastrados com sucesso!",
           "success"
         );
@@ -955,6 +1026,41 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
       showToast("Erro", "Falha ao salvar o recurso de gerenciamento do ciclo.", "error");
     } finally {
       setIsSavingCycle(false);
+    }
+  };
+
+  const handleAddProgramResolution = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!programResSelectedId) {
+      showToast("Atenção", "Selecione uma resolução do módulo de resoluções para vincular ao programa.", "warning");
+      return;
+    }
+    setIsSavingProgramRes(true);
+    try {
+      const res = await fetch("/api/reg/pdi/program-resolutions", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          resolution_id: Number(programResSelectedId),
+          notes: programResNotes.trim(),
+        }),
+      });
+      const json = await parseJsonSafe(res);
+      if (json.success) {
+        showToast("Sucesso", "Resolução vinculada ao Programa PDI com sucesso!", "success");
+        setProgramResSelectedId("");
+        setProgramResNotes("");
+        setProgramResSearch("");
+        setIsAddingProgramResolution(false);
+        await loadAllData();
+      } else {
+        showToast("Erro", json.error || "Não foi possível vincular a resolução ao programa.", "error");
+      }
+    } catch {
+      showToast("Erro", "Falha ao vincular resolução ao Programa PDI.", "error");
+    } finally {
+      setIsSavingProgramRes(false);
     }
   };
 
@@ -1021,6 +1127,18 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
           await loadAllData();
         } else {
           showToast("Erro", json.error || "Erro ao excluir ciclo.", "error");
+        }
+      } else if (type === "program_resolution") {
+        const res = await fetch(`/api/reg/pdi/program-resolutions/${id}`, {
+          method: "DELETE",
+          credentials: "same-origin",
+        });
+        const json = await parseJsonSafe(res);
+        if (json.success) {
+          showToast("Sucesso", "Vínculo da resolução com o Programa PDI removido!", "success");
+          await loadAllData();
+        } else {
+          showToast("Erro", json.error || "Erro ao remover vínculo da resolução.", "error");
         }
       }
     } catch {
@@ -1137,6 +1255,64 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
       };
     });
   }, [cycles, projects]);
+
+  const filteredCycleResolutions = useMemo(() => {
+    const term = cycleResolutionSearch.trim().toLowerCase();
+    const selectedId = cycleFormResolutionId ? Number(cycleFormResolutionId) : null;
+    if (!term) return resolutions;
+    return resolutions.filter((res) => {
+      if (selectedId !== null && res.id === selectedId) return true;
+      const numYear = `${res.numero ?? ""}/${res.ano ?? ""}`.toLowerCase();
+      const title = formatPdiResolutionTitle(res).toLowerCase();
+      return (
+        title.includes(term) ||
+        numYear.includes(term) ||
+        String(res.numero ?? "").includes(term) ||
+        String(res.ano ?? "").includes(term) ||
+        (res.ementa || "").toLowerCase().includes(term) ||
+        (res.situacao || "").toLowerCase().includes(term)
+      );
+    });
+  }, [resolutions, cycleResolutionSearch, cycleFormResolutionId]);
+
+  const selectedCycleResolution = useMemo(() => {
+    if (!cycleFormResolutionId) return null;
+    const idNum = Number(cycleFormResolutionId);
+    const fromCatalog = resolutions.find((r) => r.id === idNum);
+    if (fromCatalog) return fromCatalog;
+    const fromCycles = cycles.find((c) => c.resolution?.id === idNum)?.resolution;
+    return fromCycles || null;
+  }, [cycleFormResolutionId, resolutions, cycles]);
+
+  const linkedProgramResolutionIds = useMemo(
+    () => new Set(programResolutions.map((item) => item.resolution_id)),
+    [programResolutions]
+  );
+
+  const availableProgramResolutions = useMemo(() => {
+    const term = programResSearch.trim().toLowerCase();
+    const selectedId = programResSelectedId ? Number(programResSelectedId) : null;
+    return resolutions.filter((res) => {
+      if (linkedProgramResolutionIds.has(res.id)) return false;
+      if (!term) return true;
+      if (selectedId !== null && res.id === selectedId) return true;
+      const numYear = `${res.numero ?? ""}/${res.ano ?? ""}`.toLowerCase();
+      const title = formatPdiResolutionTitle(res).toLowerCase();
+      return (
+        title.includes(term) ||
+        numYear.includes(term) ||
+        String(res.numero ?? "").includes(term) ||
+        String(res.ano ?? "").includes(term) ||
+        (res.ementa || "").toLowerCase().includes(term) ||
+        (res.situacao || "").toLowerCase().includes(term)
+      );
+    });
+  }, [resolutions, linkedProgramResolutionIds, programResSearch, programResSelectedId]);
+
+  const selectedProgramResolutionPreview = useMemo(() => {
+    if (!programResSelectedId) return null;
+    return resolutions.find((r) => r.id === Number(programResSelectedId)) || null;
+  }, [programResSelectedId, resolutions]);
 
   const handleSort = (key: typeof sortConfig.key) => {
     setSortConfig((prev) =>
@@ -1369,22 +1545,6 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
                 {kpiStats.activeCount} em andamento • {kpiStats.doneCount} concluído(s)
               </p>
             </div>
-            <div className="bg-indigo-50/50 border border-indigo-200/70 rounded-2xl p-4">
-              <span className="text-[10px] font-black uppercase tracking-widest text-indigo-500">
-                Investimento Total
-              </span>
-              <div
-                className="text-xl font-black text-indigo-900 mt-1 truncate tabular-nums"
-                title={formatCurrencyBRL(kpiStats.totalGlobalWithManagement)}
-              >
-                {formatCurrencyBRL(kpiStats.totalGlobalWithManagement)}
-              </div>
-              <p className="text-[11px] text-indigo-600/80 font-semibold mt-1 leading-snug tabular-nums">
-                PDI: {formatCurrencyBRL(kpiStats.totalPdi)} · Gerenc.:{" "}
-                {formatCurrencyBRL(kpiStats.totalManagementResource)} · Parceiros:{" "}
-                {formatCurrencyBRL(kpiStats.totalPartner)}
-              </p>
-            </div>
             <div className="bg-slate-50/80 border border-slate-200/80 rounded-2xl p-4">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">
@@ -1406,6 +1566,22 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
               <p className="text-[11px] text-slate-500 font-semibold mt-1 leading-snug tabular-nums">
                 Projetos: {formatCurrencyBRL(kpiStats.totalPdi)} · Gerenciamento:{" "}
                 {formatCurrencyBRL(kpiStats.totalManagementResource)}
+              </p>
+            </div>
+            <div className="bg-indigo-50/50 border border-indigo-200/70 rounded-2xl p-4">
+              <span className="text-[10px] font-black uppercase tracking-widest text-indigo-500">
+                Investimento Total
+              </span>
+              <div
+                className="text-xl font-black text-indigo-900 mt-1 truncate tabular-nums"
+                title={formatCurrencyBRL(kpiStats.totalGlobalWithManagement)}
+              >
+                {formatCurrencyBRL(kpiStats.totalGlobalWithManagement)}
+              </div>
+              <p className="text-[11px] text-indigo-600/80 font-semibold mt-1 leading-snug tabular-nums">
+                PDI: {formatCurrencyBRL(kpiStats.totalPdi)} · Gerenc.:{" "}
+                {formatCurrencyBRL(kpiStats.totalManagementResource)} · Parceiros:{" "}
+                {formatCurrencyBRL(kpiStats.totalPartner)}
               </p>
             </div>
             <div className="bg-emerald-50/50 border border-emerald-200/70 rounded-2xl p-4">
@@ -1688,9 +1864,16 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
                                   <ImageIcon size={11} className="text-slate-500" />
                                   {proj.images?.length || 0}
                                 </span>
-                                <span className="inline-flex items-center gap-1 bg-slate-100 px-2 py-0.5 rounded-md font-semibold">
+                                <span
+                                  className="inline-flex items-center gap-1 bg-slate-100 px-2 py-0.5 rounded-md font-semibold"
+                                  title={
+                                    proj.cycle_resolution
+                                      ? `Inclui ${formatPdiResolutionTitle(proj.cycle_resolution)} (aprovação do ciclo)`
+                                      : undefined
+                                  }
+                                >
                                   <Paperclip size={11} className="text-slate-500" />
-                                  {proj.documents?.length || 0}
+                                  {(proj.documents?.length || 0) + (proj.cycle_resolution ? 1 : 0)}
                                 </span>
                               </div>
                             </div>
@@ -1977,6 +2160,7 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
                 <thead>
                   <tr className="bg-slate-50/80 border-b border-slate-200 text-[10px] font-black uppercase tracking-widest text-slate-400">
                     <th className="px-5 py-3.5">Ciclo</th>
+                    <th className="px-4 py-3.5">Resolução de Aprovação</th>
                     <th className="px-4 py-3.5 text-center">Projetos</th>
                     <th className="px-4 py-3.5 text-right">PDI Projetos (R$)</th>
                     <th className="px-4 py-3.5 text-right">Recurso de Gerenciamento (R$)</th>
@@ -1991,6 +2175,40 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
                     <tr key={cycle.id} className="hover:bg-slate-50/60 transition-colors">
                       <td className="px-5 py-4 font-bold text-slate-800 whitespace-nowrap">
                         {cycle.name}
+                      </td>
+                      <td className="px-4 py-4">
+                        {cycle.resolution ? (
+                          <div className="flex flex-col gap-0.5 max-w-[240px]">
+                            {isSafeExternalUrl(cycle.resolution.link) ? (
+                              <a
+                                href={cycle.resolution.link}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 font-bold text-adasa-dark hover:text-indigo-700 hover:underline whitespace-nowrap"
+                                title={cycle.resolution.ementa || formatPdiResolutionTitle(cycle.resolution)}
+                              >
+                                <FileText size={13} className="shrink-0" />
+                                <span>{formatPdiResolutionTitle(cycle.resolution)}</span>
+                                <ExternalLink size={11} className="shrink-0 opacity-75" />
+                              </a>
+                            ) : (
+                              <span
+                                className="inline-flex items-center gap-1.5 font-bold text-slate-700 whitespace-nowrap"
+                                title={cycle.resolution.ementa || formatPdiResolutionTitle(cycle.resolution)}
+                              >
+                                <FileText size={13} className="text-adasa-dark shrink-0" />
+                                <span>{formatPdiResolutionTitle(cycle.resolution)}</span>
+                              </span>
+                            )}
+                            {cycle.resolution.ementa && (
+                              <span className="text-[11px] text-slate-500 line-clamp-1">
+                                {cycle.resolution.ementa}
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-[11px] text-slate-400 italic">Não vinculada</span>
+                        )}
                       </td>
                       <td className="px-4 py-4 text-center tabular-nums font-bold text-slate-600">
                         {cycle.projectCount}
@@ -2015,7 +2233,7 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
                           <button
                             onClick={() => handleOpenEditCycle(cycle)}
                             className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition cursor-pointer"
-                            title="Editar Ciclo e Recurso de Gerenciamento"
+                            title="Editar Ciclo, Resolução e Recurso de Gerenciamento"
                           >
                             <Edit2 size={15} />
                           </button>
@@ -2043,7 +2261,7 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
                   ))}
                   {cycleSummaries.length === 0 && (
                     <tr>
-                      <td colSpan={8} className="px-5 py-12 text-center text-slate-400">
+                      <td colSpan={9} className="px-5 py-12 text-center text-slate-400">
                         Nenhum ciclo cadastrado. Clique em &ldquo;Novo Ciclo / Recurso&rdquo; para adicionar.
                       </td>
                     </tr>
@@ -2052,13 +2270,259 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
               </table>
             </div>
           </div>
+
+          {/* Resoluções Gerais do Programa PDI (Normas que aprovam/regulam o programa como um todo) */}
+          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
+            <div className="px-6 py-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h4 className="text-sm font-black text-slate-800 uppercase tracking-wider flex items-center gap-2">
+                  <FileText size={16} className="text-adasa-mid shrink-0" />
+                  Resoluções Gerais do Programa PDI
+                  <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-bold tabular-nums">
+                    {programResolutions.length}
+                  </span>
+                </h4>
+                <p className="text-xs text-slate-500 mt-1">
+                  Normas que aprovam, instituem ou alteram o Programa PDI como um todo (ex.: Resolução nº 13/2021), independentemente de um ciclo específico.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsAddingProgramResolution((v) => !v);
+                  setProgramResSearch("");
+                  setProgramResSelectedId("");
+                  setProgramResNotes("");
+                }}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-adasa-mid hover:bg-adasa-hover text-white text-xs font-black uppercase tracking-wider transition-all shadow-sm cursor-pointer whitespace-nowrap shrink-0"
+              >
+                {isAddingProgramResolution ? <X size={14} /> : <Plus size={14} />}
+                {isAddingProgramResolution ? "Fechar" : "Vincular Resolução"}
+              </button>
+            </div>
+
+            {isAddingProgramResolution && (
+              <form
+                onSubmit={handleAddProgramResolution}
+                className="p-5 bg-slate-50/80 border-b border-slate-200 space-y-3"
+              >
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest">
+                      Filtrar no Módulo de Resoluções
+                    </label>
+                    <div className="relative">
+                      <Search
+                        size={14}
+                        className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                      />
+                      <input
+                        type="text"
+                        value={programResSearch}
+                        onChange={(e) => setProgramResSearch(e.target.value)}
+                        placeholder="Buscar por número (ex.: 13/2021), ano ou ementa..."
+                        className="w-full bg-white border border-slate-200 rounded-xl pl-9 pr-3.5 py-2 text-xs text-slate-700 focus:border-indigo-500 outline-none transition-all"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest">
+                      Observação / Papel da Norma (opcional)
+                    </label>
+                    <input
+                      type="text"
+                      value={programResNotes}
+                      onChange={(e) => setProgramResNotes(e.target.value)}
+                      placeholder="Ex.: Norma instituidora do Programa PDI Adasa/Caesb"
+                      className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-xs text-slate-700 focus:border-indigo-500 outline-none transition-all"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest">
+                    Selecionar Resolução *
+                  </label>
+                  <select
+                    required
+                    value={programResSelectedId}
+                    onChange={(e) => setProgramResSelectedId(e.target.value)}
+                    className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-semibold text-slate-800 focus:border-indigo-500 outline-none transition-all cursor-pointer"
+                  >
+                    <option value="">Selecione uma resolução do módulo...</option>
+                    {availableProgramResolutions.map((res) => {
+                      const ementaShort = (res.ementa || "").trim();
+                      const snippet =
+                        ementaShort.length > 88 ? `${ementaShort.slice(0, 85)}…` : ementaShort;
+                      return (
+                        <option key={res.id} value={String(res.id)}>
+                          {formatPdiResolutionTitle(res)}
+                          {snippet ? ` — ${snippet}` : ""}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+
+                {selectedProgramResolutionPreview && (
+                  <div className="bg-white border border-indigo-200/80 rounded-xl p-3 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-xs font-bold text-adasa-dark inline-flex items-center gap-1.5">
+                        <FileText size={13} className="shrink-0" />
+                        {formatPdiResolutionTitle(selectedProgramResolutionPreview)}
+                      </span>
+                      {selectedProgramResolutionPreview.situacao && (
+                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-600">
+                          {selectedProgramResolutionPreview.situacao}
+                        </span>
+                      )}
+                    </div>
+                    {selectedProgramResolutionPreview.ementa && (
+                      <p className="text-[11px] text-slate-600 leading-relaxed line-clamp-2">
+                        {selectedProgramResolutionPreview.ementa}
+                      </p>
+                    )}
+                    {isSafeExternalUrl(selectedProgramResolutionPreview.link) ? (
+                      <a
+                        href={selectedProgramResolutionPreview.link}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-600 hover:text-indigo-800 hover:underline"
+                      >
+                        <ExternalLink size={12} />
+                        Abrir documento da resolução
+                      </a>
+                    ) : (
+                      <span className="text-[11px] text-amber-600 font-medium">
+                        Esta resolução não possui link externo cadastrado no módulo de resoluções.
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsAddingProgramResolution(false);
+                      setProgramResSelectedId("");
+                      setProgramResNotes("");
+                      setProgramResSearch("");
+                    }}
+                    className="px-4 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSavingProgramRes || !programResSelectedId}
+                    className="px-5 py-2 rounded-xl bg-adasa-mid hover:bg-adasa-hover disabled:opacity-50 text-white text-xs font-black uppercase tracking-wider shadow-sm cursor-pointer"
+                  >
+                    {isSavingProgramRes ? "Vinculando..." : "Vincular ao Programa"}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="divide-y divide-slate-100">
+              {programResolutions.length === 0 ? (
+                <div className="px-6 py-10 text-center">
+                  <FileText size={28} className="mx-auto text-slate-300 mb-2" />
+                  <p className="text-xs font-bold text-slate-500">
+                    Nenhuma resolução geral vinculada ao Programa PDI.
+                  </p>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Clique em &ldquo;Vincular Resolução&rdquo; para relacionar normas gerais como a Resolução nº 13/2021.
+                  </p>
+                </div>
+              ) : (
+                programResolutions.map((item) => {
+                  const title = formatPdiResolutionTitle(item.resolution);
+                  const hasSafeLink = isSafeExternalUrl(item.resolution.link);
+                  return (
+                    <div
+                      key={item.link_id}
+                      className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/60 transition-colors"
+                    >
+                      <div className="flex items-start gap-3 min-w-0">
+                        <span className="p-2 rounded-xl bg-indigo-50 text-adasa-dark border border-indigo-100 shrink-0 mt-0.5">
+                          <FileText size={16} />
+                        </span>
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            {hasSafeLink ? (
+                              <a
+                                href={item.resolution.link}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-sm font-bold text-adasa-dark hover:text-indigo-700 hover:underline inline-flex items-center gap-1.5"
+                              >
+                                <span>{title}</span>
+                                <ExternalLink size={12} className="opacity-75" />
+                              </a>
+                            ) : (
+                              <span className="text-sm font-bold text-slate-800">{title}</span>
+                            )}
+                            {item.resolution.situacao && (
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-600">
+                                {item.resolution.situacao}
+                              </span>
+                            )}
+                            {item.notes && (
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-100">
+                                {item.notes}
+                              </span>
+                            )}
+                          </div>
+                          {item.resolution.ementa && (
+                            <p className="text-xs text-slate-500 leading-relaxed line-clamp-2">
+                              {item.resolution.ementa}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                        {hasSafeLink && (
+                          <a
+                            href={item.resolution.link}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-indigo-50 hover:border-indigo-200 text-xs font-bold text-adasa-dark transition-colors"
+                          >
+                            <ExternalLink size={12} />
+                            Abrir
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDeleteConfirm({
+                              type: "program_resolution",
+                              id: item.link_id,
+                              label: `o vínculo de ${title} com o Programa PDI`,
+                            })
+                          }
+                          className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition cursor-pointer"
+                          title="Remover vínculo desta resolução com o Programa PDI"
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
         </div>
       )}
 
       {/* ==================== CREATE / EDIT CYCLE & MANAGEMENT RESOURCE MODAL ==================== */}
       {isCycleModalOpen && (
         <div className="fixed inset-0 bg-slate-900/45 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl w-full max-w-lg p-6 sm:p-8 shadow-2xl relative">
+          <div className="bg-white rounded-3xl w-full max-w-xl max-h-[92vh] overflow-y-auto p-6 sm:p-8 shadow-2xl relative">
             <button
               type="button"
               onClick={() => setIsCycleModalOpen(false)}
@@ -2067,14 +2531,14 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
               <X size={20} />
             </button>
 
-            <h3 className="text-xl font-black text-slate-800 mb-2 uppercase tracking-tight flex items-center gap-2">
-              <DollarSign size={20} className="text-adasa-mid" />
+            <h3 className="text-xl font-black text-slate-800 mb-2 uppercase tracking-tight flex items-center gap-2 pr-8">
+              <DollarSign size={20} className="text-adasa-mid shrink-0" />
               {editingCycleId !== null
-                ? "Editar Recurso de Gerenciamento"
+                ? "Editar Ciclo e Recurso de Gerenciamento"
                 : "Novo Ciclo / Recurso de Gerenciamento"}
             </h3>
             <p className="text-xs text-slate-500 mb-6">
-              O Recurso de Gerenciamento é associado diretamente ao ciclo regulatório do PDI e somado ao total aprovado do ciclo no painel gerencial.
+              O Recurso de Gerenciamento e a Resolução de Aprovação ficam vinculados diretamente ao ciclo regulatório do PDI e são exibidos nos projetos deste ciclo no painel gerencial.
             </p>
 
             <form onSubmit={handleSaveCycle} className="space-y-4">
@@ -2112,6 +2576,99 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
                 />
               </div>
 
+              <div className="bg-slate-50/80 border border-slate-200 rounded-2xl p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[10px] font-black text-slate-600 uppercase tracking-widest flex items-center gap-1.5">
+                    <FileText size={13} className="text-adasa-mid" />
+                    Resolução que Aprovou o Ciclo (Módulo de Resoluções)
+                  </label>
+                  {cycleFormResolutionId && (
+                    <button
+                      type="button"
+                      onClick={() => setCycleFormResolutionId("")}
+                      className="text-[11px] font-bold text-rose-600 hover:text-rose-700 cursor-pointer"
+                    >
+                      Remover vínculo
+                    </button>
+                  )}
+                </div>
+
+                <div className="relative">
+                  <Search
+                    size={14}
+                    className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                  />
+                  <input
+                    type="text"
+                    value={cycleResolutionSearch}
+                    onChange={(e) => setCycleResolutionSearch(e.target.value)}
+                    placeholder="Filtrar resoluções por número, ano ou ementa..."
+                    className="w-full bg-white border border-slate-200 rounded-xl pl-9 pr-3.5 py-2 text-xs text-slate-700 focus:border-indigo-500 outline-none transition-all"
+                  />
+                </div>
+
+                <select
+                  value={cycleFormResolutionId}
+                  onChange={(e) => setCycleFormResolutionId(e.target.value)}
+                  className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-xs font-semibold text-slate-800 focus:border-indigo-500 outline-none transition-all cursor-pointer"
+                >
+                  <option value="">Nenhuma resolução vinculada</option>
+                  {filteredCycleResolutions.map((res) => {
+                    const ementaShort = (res.ementa || "").trim();
+                    const snippet =
+                      ementaShort.length > 78 ? `${ementaShort.slice(0, 75)}…` : ementaShort;
+                    return (
+                      <option key={res.id} value={String(res.id)}>
+                        {formatPdiResolutionTitle(res)}
+                        {snippet ? ` — ${snippet}` : ""}
+                      </option>
+                    );
+                  })}
+                </select>
+
+                {selectedCycleResolution && (
+                  <div className="bg-white border border-indigo-200/80 rounded-xl p-3 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="text-xs font-bold text-adasa-dark inline-flex items-center gap-1.5">
+                        <FileText size={13} className="shrink-0" />
+                        {formatPdiResolutionTitle(selectedCycleResolution)}
+                      </span>
+                      {selectedCycleResolution.situacao && (
+                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-600">
+                          {selectedCycleResolution.situacao}
+                        </span>
+                      )}
+                    </div>
+                    {selectedCycleResolution.ementa && (
+                      <p className="text-[11px] text-slate-600 leading-relaxed line-clamp-2">
+                        {selectedCycleResolution.ementa}
+                      </p>
+                    )}
+                    <div className="pt-1 flex items-center justify-between gap-2">
+                      {isSafeExternalUrl(selectedCycleResolution.link) ? (
+                        <a
+                          href={selectedCycleResolution.link}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-600 hover:text-indigo-800 hover:underline"
+                        >
+                          <ExternalLink size={12} />
+                          Abrir documento da resolução
+                        </a>
+                      ) : (
+                        <span className="text-[11px] text-amber-600 font-medium">
+                          Esta resolução não possui link externo cadastrado no módulo de resoluções.
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <p className="text-[11px] text-slate-500">
+                  O link desta resolução aparecerá automaticamente no campo de anexos de todos os projetos deste ciclo no Painel PDI.
+                </p>
+              </div>
+
               <div>
                 <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1.5">
                   Observações / Base Normativa
@@ -2138,7 +2695,7 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
                   disabled={isSavingCycle}
                   className="px-6 py-2.5 rounded-xl bg-adasa-mid hover:bg-adasa-hover disabled:opacity-50 text-white text-xs font-black uppercase tracking-wider shadow-md cursor-pointer"
                 >
-                  {isSavingCycle ? "Salvando..." : "Salvar Recurso"}
+                  {isSavingCycle ? "Salvando..." : "Salvar Ciclo"}
                 </button>
               </div>
             </form>
@@ -3222,15 +3779,54 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
                 </div>
               )}
 
-              {/* Documentos e Vídeos */}
-              {viewingProject.documents && viewingProject.documents.length > 0 && (
+              {/* Documentos, Anexos e Vídeos */}
+              {((viewingProject.documents && viewingProject.documents.length > 0) ||
+                viewingProject.cycle_resolution) && (
                 <div>
                   <h4 className="text-xs font-black uppercase tracking-widest text-slate-600 mb-2.5 flex items-center gap-2">
                     <Paperclip size={14} className="text-indigo-600" />
-                    Documentos e Vídeos ({viewingProject.documents.length})
+                    Anexos, Documentos e Vídeos (
+                    {(viewingProject.documents?.length || 0) + (viewingProject.cycle_resolution ? 1 : 0)})
                   </h4>
                   <div className="space-y-3">
-                    {viewingProject.documents.map((doc) => {
+                    {viewingProject.cycle_resolution && (
+                      <div className="p-3.5 rounded-2xl bg-indigo-50/50 border border-indigo-200/80 space-y-2">
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span className="p-2 rounded-xl border shrink-0 text-adasa-dark bg-white border-indigo-200">
+                              <FileText size={15} />
+                            </span>
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-slate-800 truncate">
+                                {formatPdiResolutionTitle(viewingProject.cycle_resolution)}
+                              </p>
+                              <p className="text-[10px] text-indigo-700 font-semibold">
+                                Resolução de aprovação do {viewingProject.cycle}
+                                {viewingProject.cycle_resolution.situacao
+                                  ? ` • ${viewingProject.cycle_resolution.situacao}`
+                                  : ""}
+                              </p>
+                            </div>
+                          </div>
+                          {isSafeExternalUrl(viewingProject.cycle_resolution.link) && (
+                            <a
+                              href={viewingProject.cycle_resolution.link}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-3 py-1.5 rounded-xl bg-white hover:bg-indigo-50 border border-indigo-200 text-indigo-700 text-[11px] font-bold flex items-center gap-1 shrink-0"
+                            >
+                              <ExternalLink size={12} /> Abrir
+                            </a>
+                          )}
+                        </div>
+                        {viewingProject.cycle_resolution.ementa && (
+                          <p className="text-[11px] text-slate-600 leading-relaxed line-clamp-2">
+                            {viewingProject.cycle_resolution.ementa}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                    {(viewingProject.documents || []).map((doc) => {
                       const meta = getDocumentCategoryMeta(doc.file_category);
                       const IconComp = meta.icon;
                       const isDirectVideo =

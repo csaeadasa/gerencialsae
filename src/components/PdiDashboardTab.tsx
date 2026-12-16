@@ -20,6 +20,7 @@ import {
   Clock,
   Building2,
   Wallet,
+  DollarSign,
   Layers,
   Award,
   Users,
@@ -30,13 +31,20 @@ import {
   X,
   FolderKanban,
   SlidersHorizontal,
+  Paperclip,
 } from "lucide-react";
-import type { PdiCycle, PdiProject, PdiTeamMember } from "./PdiProjectsTab";
+import {
+  formatPdiResolutionTitle,
+  type PdiCycle,
+  type PdiCycleResolution,
+  type PdiProgramResolution,
+  type PdiProject,
+  type PdiTeamMember,
+} from "./PdiProjectsTab";
+import { ResolutionDetailsModal } from "./ResolutionDetailsModal";
 
 interface PdiDashboardTabProps {
   showToast?: (title: string, message: string, type: "success" | "error" | "warning" | "info") => void;
-  onOpenManagePdi?: () => void;
-  canManagePdi?: boolean;
 }
 
 type InvestmentMode = "pdi" | "total";
@@ -133,12 +141,11 @@ function isSafeUrl(url: string | null | undefined): boolean {
 
 export function PdiDashboardTab({
   showToast,
-  onOpenManagePdi,
-  canManagePdi = false,
 }: PdiDashboardTabProps) {
   const [projects, setProjects] = useState<PdiProject[]>([]);
   const [team, setTeam] = useState<PdiTeamMember[]>([]);
   const [cycles, setCycles] = useState<PdiCycle[]>([]);
+  const [programResolutions, setProgramResolutions] = useState<PdiProgramResolution[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -147,6 +154,7 @@ export function PdiDashboardTab({
   const [investmentMode, setInvestmentMode] = useState<InvestmentMode>("total");
   const [activeProjectId, setActiveProjectId] = useState<number | null>(null);
   const [selectedMember, setSelectedMember] = useState<PdiTeamMember | null>(null);
+  const [selectedResolution, setSelectedResolution] = useState<PdiCycleResolution | null>(null);
   const [lightboxImage, setLightboxImage] = useState<{ url: string; title: string } | null>(null);
 
   const detailSectionRef = useRef<HTMLDivElement | null>(null);
@@ -178,9 +186,16 @@ export function PdiDashboardTab({
             name: c.name,
             management_resource: Number(c.management_resource || 0),
             notes: c.notes || "",
+            resolution_id: c.resolution_id ?? null,
+            resolution: c.resolution || null,
           }))
         : [];
       setCycles(cycleRows);
+      setProgramResolutions(
+        Array.isArray(optJson?.data?.program_resolutions)
+          ? optJson.data.program_resolutions
+          : []
+      );
       if (list.length > 0) {
         setActiveProjectId((prev) => (prev && list.some((p) => p.id === prev) ? prev : list[0].id));
       }
@@ -218,6 +233,70 @@ export function PdiDashboardTab({
     return map;
   }, [cycles]);
 
+  const cycleResolutionMap = useMemo(() => {
+    const map = new Map<string, PdiCycleResolution>();
+    cycles.forEach((c) => {
+      if (c.name && c.resolution) {
+        map.set(c.name, c.resolution);
+      }
+    });
+    projects.forEach((p) => {
+      if (p.cycle && p.cycle_resolution && !map.has(p.cycle)) {
+        map.set(p.cycle, p.cycle_resolution);
+      }
+    });
+    return map;
+  }, [cycles, projects]);
+
+  const getCycleNormaLabel = (cycleName: string): string => {
+    const linked = cycleResolutionMap.get(cycleName);
+    if (linked) return formatPdiResolutionTitle(linked);
+    return getNormaForCycle(cycleName);
+  };
+
+  const relatedResolutions = useMemo(() => {
+    const items: {
+      key: string;
+      resolution: PdiCycleResolution;
+      scopeLabel: string;
+      notes?: string;
+    }[] = [];
+    const seenIds = new Set<number>();
+
+    programResolutions.forEach((item) => {
+      if (!item.resolution) return;
+      seenIds.add(item.resolution.id);
+      items.push({
+        key: `program-${item.link_id}`,
+        resolution: item.resolution,
+        scopeLabel: "Programa PDI",
+        notes: item.notes?.trim() || undefined,
+      });
+    });
+
+    const sortedCycles = [...cycles].sort((a, b) => {
+      const numA = a.name.match(/(\d+)/);
+      const numB = b.name.match(/(\d+)/);
+      const orderA = numA ? Number(numA[1]) : Number.MAX_SAFE_INTEGER;
+      const orderB = numB ? Number(numB[1]) : Number.MAX_SAFE_INTEGER;
+      if (orderA !== orderB) return orderA - orderB;
+      return a.name.localeCompare(b.name, "pt-BR", { numeric: true });
+    });
+
+    sortedCycles.forEach((cycle) => {
+      const res = cycle.resolution || cycleResolutionMap.get(cycle.name);
+      if (!res || seenIds.has(res.id)) return;
+      seenIds.add(res.id);
+      items.push({
+        key: `cycle-${cycle.id}-${res.id}`,
+        resolution: res,
+        scopeLabel: cycle.name,
+      });
+    });
+
+    return items;
+  }, [programResolutions, cycles, cycleResolutionMap]);
+
   const cycleColorMap = useMemo(() => {
     const map: Record<string, string> = {};
     cycleOptions.forEach((c, idx) => {
@@ -233,6 +312,42 @@ export function PdiDashboardTab({
       return matchCycle && matchStatus;
     });
   }, [projects, selectedCycle, selectedStatus]);
+
+  const groupedProjectsByCycle = useMemo(() => {
+    const groupsMap = new Map<
+      string,
+      { cycle: string; orderNum: number; norma: string; color: string; items: PdiProject[] }
+    >();
+
+    filteredProjects.forEach((project) => {
+      const cycleName = (project.cycle || "").trim() || "Sem ciclo informado";
+      const numMatch = cycleName.match(/(\d+)/);
+      const orderNum = numMatch ? Number(numMatch[1]) : Number.MAX_SAFE_INTEGER;
+
+      const existing = groupsMap.get(cycleName);
+      if (existing) {
+        existing.items.push(project);
+      } else {
+        groupsMap.set(cycleName, {
+          cycle: cycleName,
+          orderNum,
+          norma: getCycleNormaLabel(cycleName),
+          color: cycleColorMap[cycleName] || "#1A3E8A",
+          items: [project],
+        });
+      }
+    });
+
+    return Array.from(groupsMap.values())
+      .sort((a, b) => {
+        if (a.orderNum !== b.orderNum) return a.orderNum - b.orderNum;
+        return a.cycle.localeCompare(b.cycle, "pt-BR", { numeric: true });
+      })
+      .map((group) => ({
+        ...group,
+        items: [...group.items].sort((a, b) => a.id - b.id),
+      }));
+  }, [filteredProjects, cycleColorMap, cycleResolutionMap]);
 
   useEffect(() => {
     if (filteredProjects.length === 0) {
@@ -301,7 +416,7 @@ export function PdiDashboardTab({
       const globalSum = pdiProjectsSum + managementResource + partnerSum;
       return {
         cycle,
-        norma: getNormaForCycle(cycle),
+        norma: getCycleNormaLabel(cycle),
         count: items.length,
         pdiProjectsSum,
         managementResource,
@@ -343,7 +458,7 @@ export function PdiDashboardTab({
       partnersList,
       topProject,
     };
-  }, [filteredProjects, cycleOptions, cycleColorMap, managementByCycle, selectedCycle, investmentMode]);
+  }, [filteredProjects, cycleOptions, cycleColorMap, managementByCycle, cycleResolutionMap, selectedCycle, investmentMode]);
 
   const chartData = useMemo(() => {
     return [...filteredProjects]
@@ -377,8 +492,13 @@ export function PdiDashboardTab({
 
   const handleSelectProject = (projectId: number, scrollToDetail = false) => {
     setActiveProjectId(projectId);
-    if (scrollToDetail && detailSectionRef.current) {
-      detailSectionRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (scrollToDetail) {
+      const targetEl = document.getElementById(`pdi-ficha-${projectId}`);
+      if (targetEl) {
+        targetEl.scrollIntoView({ behavior: "smooth", block: "start" });
+      } else if (detailSectionRef.current) {
+        detailSectionRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
     }
   };
 
@@ -449,15 +569,6 @@ export function PdiDashboardTab({
             alocação de recursos e acompanhamento físico neste painel.
           </p>
         </div>
-        {canManagePdi && onOpenManagePdi && (
-          <button
-            onClick={onOpenManagePdi}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-adasa-dark hover:bg-adasa-hover text-white text-xs font-semibold transition-colors cursor-pointer"
-          >
-            <span>Abrir Gerenciar PDI Adasa/Caesb</span>
-            <ArrowRight size={14} />
-          </button>
-        )}
       </div>
     );
   }
@@ -481,27 +592,12 @@ export function PdiDashboardTab({
               Panorama regulatório, alocação de recursos e situação de execução dos projetos de
               Pesquisa, Desenvolvimento e Inovação em saneamento básico no Distrito Federal.
             </p>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-xs text-white/75">
-              <span>Resolução ADASA nº 13/2021</span>
-              <span aria-hidden="true" className="text-white/40">·</span>
-              <span>1° Ciclo · Res. nº 23/2023</span>
-              <span aria-hidden="true" className="text-white/40">·</span>
-              <span>2° Ciclo · Res. nº 57/2025</span>
-              <span aria-hidden="true" className="text-white/40">·</span>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-1 text-xs text-white/80">
               <span>Superintendência de Abastecimento de Água e Esgoto (SAE)</span>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            {canManagePdi && onOpenManagePdi && (
-              <button
-                onClick={onOpenManagePdi}
-                className="inline-flex items-center gap-2 px-4 py-2 bg-white text-adasa-dark hover:bg-slate-100 transition-colors rounded-xl text-xs font-semibold shadow-sm cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <FolderKanban size={14} />
-                <span>Gerenciar Projetos</span>
-              </button>
-            )}
             <button
               onClick={handleSharePanel}
               className="inline-flex items-center gap-2 px-4 py-2 bg-white/10 hover:bg-white/20 transition-colors text-white border border-white/20 rounded-xl text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
@@ -514,56 +610,65 @@ export function PdiDashboardTab({
       </section>
 
       {/* DESTAQUES PRINCIPAIS EM BOXES INDEPENDENTES */}
-      <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm flex flex-col justify-between gap-4">
+      <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between gap-3">
           <div className="flex items-start justify-between gap-3">
-            <div>
-              <p className="text-xs font-semibold text-slate-500">Investimento Total</p>
-              <p className="text-3xl md:text-4xl font-extrabold tracking-tight text-adasa-dark tabular-nums mt-2 leading-none">
-                {formatCompactBRL(summary.totalGlobal)}
+            <div className="min-w-0">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                Recursos PDI Tarifa
+              </p>
+              <p className="text-2xl font-extrabold tracking-tight text-slate-900 tabular-nums mt-2 leading-tight">
+                {formatCurrencyBRL(summary.totalPdi)}
               </p>
             </div>
-            <div className="p-3 rounded-xl bg-slate-100 text-adasa-dark shrink-0">
-              <Wallet size={22} />
+            <div className="p-2.5 rounded-xl bg-slate-100 text-adasa-dark shrink-0">
+              <DollarSign size={20} />
             </div>
           </div>
-          <div className="text-xs text-slate-500 tabular-nums pt-3 border-t border-slate-100 space-y-1">
-            <div className="flex items-center justify-between gap-2">
-              <span>Investimentos Projetos PDI:</span>
-              <span className="font-semibold text-slate-700">
-                {formatCurrencyBRL(summary.totalPdiProjects)}
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <span>Recursos Gerenciamento:</span>
-              <span className="font-semibold text-slate-700">
-                {formatCurrencyBRL(summary.totalManagementResource)}
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              <span>Investimentos Parceiros:</span>
-              <span className="font-semibold text-slate-700">
-                {formatCurrencyBRL(summary.totalPartner)}
-              </span>
-            </div>
-          </div>
+          <p className="text-xs text-slate-500 font-medium tabular-nums pt-3 border-t border-slate-100 leading-relaxed">
+            Projetos: {formatCurrencyBRL(summary.totalPdiProjects)} · Gerenciamento:{" "}
+            {formatCurrencyBRL(summary.totalManagementResource)}
+          </p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm flex flex-col justify-between gap-4">
+        <div className="bg-indigo-50/50 rounded-2xl border border-indigo-200/70 p-5 shadow-sm flex flex-col justify-between gap-3">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-indigo-600">
+                Investimento Total
+              </p>
+              <p className="text-2xl font-extrabold tracking-tight text-adasa-dark tabular-nums mt-2 leading-tight">
+                {formatCurrencyBRL(summary.totalGlobal)}
+              </p>
+            </div>
+            <div className="p-2.5 rounded-xl bg-white/80 text-adasa-dark border border-indigo-100 shrink-0">
+              <Wallet size={20} />
+            </div>
+          </div>
+          <p className="text-xs text-indigo-700/85 font-medium tabular-nums pt-3 border-t border-indigo-200/50 leading-relaxed">
+            PDI: {formatCurrencyBRL(summary.totalPdiProjects)} · Gerenc.:{" "}
+            {formatCurrencyBRL(summary.totalManagementResource)} · Parceiros:{" "}
+            {formatCurrencyBRL(summary.totalPartner)}
+          </p>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between gap-3">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <p className="text-xs font-semibold text-slate-500">Portfólio de Projetos</p>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                Portfólio de Projetos
+              </p>
               <div className="flex items-baseline gap-2 mt-2">
-                <p className="text-3xl md:text-4xl font-extrabold tracking-tight text-slate-900 tabular-nums leading-none">
+                <p className="text-2xl md:text-3xl font-extrabold tracking-tight text-slate-900 tabular-nums leading-none">
                   {filteredProjects.length}
                 </p>
-                <span className="text-base font-bold text-slate-700">
+                <span className="text-sm font-bold text-slate-700">
                   {filteredProjects.length === 1 ? "projeto" : "projetos"}
                 </span>
               </div>
             </div>
-            <div className="p-3 rounded-xl bg-slate-100 text-sky-700 shrink-0">
-              <FlaskConical size={22} />
+            <div className="p-2.5 rounded-xl bg-slate-100 text-sky-700 shrink-0">
+              <FlaskConical size={20} />
             </div>
           </div>
           <p className="text-xs text-slate-500 pt-3 border-t border-slate-100 leading-relaxed">
@@ -574,23 +679,25 @@ export function PdiDashboardTab({
           </p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm flex flex-col justify-between gap-4">
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between gap-3">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <p className="text-xs font-semibold text-slate-500">Situação do Portfólio</p>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                Situação do Portfólio
+              </p>
               <div className="flex items-baseline flex-wrap gap-x-2 gap-y-1 mt-2">
-                <p className="text-3xl md:text-4xl font-extrabold tracking-tight text-emerald-700 tabular-nums leading-none">
+                <p className="text-2xl md:text-3xl font-extrabold tracking-tight text-emerald-700 tabular-nums leading-none">
                   {summary.avgExecutionAll.toLocaleString("pt-BR", {
                     minimumFractionDigits: 1,
                     maximumFractionDigits: 1,
                   })}
                   %
                 </p>
-                <span className="text-sm font-semibold text-slate-500">execução média</span>
+                <span className="text-xs font-semibold text-slate-500">execução média</span>
               </div>
             </div>
-            <div className="p-3 rounded-xl bg-slate-100 text-emerald-700 shrink-0">
-              <CheckCircle2 size={22} />
+            <div className="p-2.5 rounded-xl bg-slate-100 text-emerald-700 shrink-0">
+              <CheckCircle2 size={20} />
             </div>
           </div>
           <p className="text-xs text-slate-500 tabular-nums pt-3 border-t border-slate-100 leading-relaxed">
@@ -600,6 +707,108 @@ export function PdiDashboardTab({
           </p>
         </div>
       </section>
+
+      {/* RESOLUÇÕES RELACIONADAS AO PROGRAMA E AOS CICLOS */}
+      {relatedResolutions.length > 0 && (
+        <section className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
+            <div className="flex items-center gap-2">
+              <FileText size={16} className="text-adasa-dark shrink-0" />
+              <h3 className="text-sm font-bold text-slate-900 tracking-tight">
+                Resoluções Relacionadas
+              </h3>
+              <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-semibold tabular-nums">
+                {relatedResolutions.length}
+              </span>
+            </div>
+            <p className="text-xs text-slate-500">
+              Normativos vinculados ao Programa PDI e à aprovação dos ciclos
+            </p>
+          </div>
+          <div className="divide-y divide-slate-100">
+            {relatedResolutions.map((item) => {
+              const title = formatPdiResolutionTitle(item.resolution);
+              const hasSafeLink = isSafeUrl(item.resolution.link);
+              return (
+                <div
+                  key={item.key}
+                  className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/60 transition-colors"
+                >
+                  <div className="flex items-start gap-3 min-w-0">
+                    <span className="p-2 rounded-xl bg-indigo-50 text-adasa-dark border border-indigo-100 shrink-0 mt-0.5">
+                      <FileText size={16} />
+                    </span>
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        {hasSafeLink ? (
+                          <a
+                            href={item.resolution.link}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-sm font-bold text-adasa-dark hover:text-indigo-700 hover:underline inline-flex items-center gap-1.5"
+                          >
+                            <span>{title}</span>
+                            <ExternalLink size={12} className="opacity-75 shrink-0" />
+                          </a>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedResolution(item.resolution)}
+                            className="text-sm font-bold text-adasa-dark hover:underline text-left cursor-pointer"
+                          >
+                            {title}
+                          </button>
+                        )}
+                        {item.resolution.situacao && (
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-600">
+                            {item.resolution.situacao}
+                          </span>
+                        )}
+                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-100">
+                          {item.scopeLabel}
+                        </span>
+                        {item.notes && (
+                          <span className="text-[11px] font-medium text-slate-500">
+                            · {item.notes}
+                          </span>
+                        )}
+                      </div>
+                      {item.resolution.ementa && (
+                        <p className="text-xs text-slate-600 leading-relaxed">
+                          {item.resolution.ementa}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                    {hasSafeLink ? (
+                      <a
+                        href={item.resolution.link}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-indigo-50 hover:border-indigo-200 text-xs font-bold text-adasa-dark transition-colors"
+                      >
+                        <ExternalLink size={12} />
+                        Abrir
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedResolution(item.resolution)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-indigo-50 hover:border-indigo-200 text-xs font-bold text-adasa-dark transition-colors cursor-pointer"
+                      >
+                        <Eye size={12} />
+                        Ver resolução
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* BARRA DE CONTROLES INTERATIVOS (Filtros funcionais de Ciclo, Situação e Base Financeira) */}
       <div className="bg-white rounded-2xl border border-slate-200 px-4 py-3 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -732,7 +941,9 @@ export function PdiDashboardTab({
           <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between gap-3">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="text-xs font-semibold text-slate-500">1° Ciclo · Res. 23/2023</p>
+                <p className="text-xs font-semibold text-slate-500">
+                  {cycle1 ? `${cycle1.cycle} · ${cycle1.norma}` : "1° Ciclo · Res. 23/2023"}
+                </p>
                 <p className="text-2xl font-bold text-adasa-dark tabular-nums mt-1">
                   {formatCompactBRL(cycle1?.selectedSum || 0)}
                 </p>
@@ -755,7 +966,9 @@ export function PdiDashboardTab({
           <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between gap-3">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="text-xs font-semibold text-slate-500">2° Ciclo · Res. 57/2025</p>
+                <p className="text-xs font-semibold text-slate-500">
+                  {cycle2 ? `${cycle2.cycle} · ${cycle2.norma}` : "2° Ciclo · Res. 57/2025"}
+                </p>
                 <p className="text-2xl font-bold text-sky-700 tabular-nums mt-1">
                   {formatCompactBRL(cycle2?.selectedSum || 0)}
                 </p>
@@ -1079,96 +1292,126 @@ export function PdiDashboardTab({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredProjects.length === 0 ? (
+                {groupedProjectsByCycle.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="py-10 text-center text-sm text-slate-400">
                       Nenhum projeto encontrado para os filtros aplicados.
                     </td>
                   </tr>
                 ) : (
-                  [...filteredProjects]
-                    .sort((a, b) => Number(b.physical_execution || 0) - Number(a.physical_execution || 0))
-                    .map((project) => {
-                      const code = projectCodeMap.get(project.id) || "P";
-                      const pct = Math.min(100, Math.max(0, Number(project.physical_execution || 0)));
-                      const vis = getStatusVisual(project.status);
-                      const isSelected = activeProjectId === project.id;
-                      const summaryText = (project.results || project.objectives || "").trim();
-                      const snippet =
-                        summaryText.length > 115 ? `${summaryText.slice(0, 112)}…` : summaryText;
-
-                      return (
-                        <tr
-                          key={project.id}
-                          onClick={() => handleSelectProject(project.id, true)}
-                          className={`transition-colors cursor-pointer ${
-                            isSelected ? "bg-indigo-50/40" : "hover:bg-slate-50/80"
-                          }`}
-                        >
-                          <td className="py-4 px-5 align-top max-w-md">
-                            <div className="flex items-start gap-3">
-                              <span className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-adasa-dark text-white text-xs font-bold tabular-nums shrink-0 mt-0.5">
-                                {code}
-                              </span>
-                              <div className="min-w-0">
-                                <p className="text-sm font-semibold text-slate-900 leading-snug">
-                                  {project.project_name}
-                                </p>
-                                <p className="text-xs text-slate-500 mt-1">
-                                  {project.cycle} · {getNormaForCycle(project.cycle)} ·{" "}
-                                  <span className="tabular-nums font-medium text-slate-700">
-                                    {formatCurrencyBRL(getMetricValue(project))}
-                                  </span>
-                                </p>
-                              </div>
-                            </div>
-                          </td>
-                          <td className="py-4 px-4 align-top whitespace-nowrap">
-                            <p className="text-sm font-semibold text-slate-800">
-                              {project.partner || "—"}
-                            </p>
-                            <p className="text-xs text-slate-500 tabular-nums mt-0.5">
-                              {project.horizon || "—"}
-                              {project.duration_years ? ` · ${project.duration_years} ${project.duration_years === 1 ? "ano" : "anos"}` : ""}
-                            </p>
-                          </td>
-                          <td className="py-4 px-4 align-top">
-                            <div className="flex items-center gap-3 pt-1">
-                              <div className="flex-1 h-2.5 bg-slate-100 rounded-full overflow-hidden">
-                                <div
-                                  className="h-full rounded-full transition-all duration-300"
-                                  style={{ width: `${pct}%`, backgroundColor: vis.barColor }}
-                                />
-                              </div>
+                  groupedProjectsByCycle.map((group) => (
+                    <React.Fragment key={group.cycle}>
+                      <tr className="bg-adasa-dark/[0.045] border-y border-slate-200/80">
+                        <td colSpan={5} className="py-2.5 px-5">
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-2">
                               <span
-                                className={`text-sm font-bold tabular-nums w-14 text-right ${vis.textClass}`}
+                                className="inline-flex items-center justify-center w-6 h-6 rounded-lg text-white shrink-0"
+                                style={{ backgroundColor: group.color }}
                               >
-                                {pct.toFixed(pct % 1 === 0 ? 0 : 1)}%
+                                <Layers size={13} />
                               </span>
+                              <span className="text-xs font-bold text-slate-900 tracking-tight">
+                                {group.cycle}
+                              </span>
+                              {group.norma && (
+                                <span className="text-xs font-medium text-slate-500">
+                                  · {group.norma}
+                                </span>
+                              )}
                             </div>
-                          </td>
-                          <td className="py-4 px-4 align-top max-w-sm">
-                            <p className={`text-xs font-semibold ${vis.textClass}`}>{vis.label}</p>
-                            <p className="text-xs text-slate-500 leading-relaxed mt-0.5">
-                              {snippet || "Aguardando registro de marcos de execução."}
-                            </p>
-                          </td>
-                          <td className="py-4 px-5 align-top text-right whitespace-nowrap">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleSelectProject(project.id, true);
-                              }}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold text-adasa-dark hover:bg-slate-100 transition-colors cursor-pointer"
-                            >
-                              <span>Detalhar</span>
-                              <ChevronRight size={14} />
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })
+                            <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                              {group.items.length}{" "}
+                              {group.items.length === 1 ? "projeto" : "projetos"}
+                            </span>
+                          </div>
+                        </td>
+                      </tr>
+                      {group.items.map((project) => {
+                        const code = projectCodeMap.get(project.id) || "P";
+                        const pct = Math.min(100, Math.max(0, Number(project.physical_execution || 0)));
+                        const vis = getStatusVisual(project.status);
+                        const isSelected = activeProjectId === project.id;
+                        const summaryText = (project.results || project.objectives || "").trim();
+                        const snippet =
+                          summaryText.length > 115 ? `${summaryText.slice(0, 112)}…` : summaryText;
+
+                        return (
+                          <tr
+                            key={project.id}
+                            onClick={() => handleSelectProject(project.id, true)}
+                            className={`transition-colors cursor-pointer ${
+                              isSelected ? "bg-indigo-50/40" : "hover:bg-slate-50/80"
+                            }`}
+                          >
+                            <td className="py-4 px-5 align-top max-w-md">
+                              <div className="flex items-start gap-3">
+                                <span className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-adasa-dark text-white text-xs font-bold tabular-nums shrink-0 mt-0.5">
+                                  {code}
+                                </span>
+                                <div className="min-w-0">
+                                  <p className="text-sm font-semibold text-slate-900 leading-snug">
+                                    {project.project_name}
+                                  </p>
+                                  <p className="text-xs text-slate-500 mt-1">
+                                    {project.cycle} · {getCycleNormaLabel(project.cycle)} ·{" "}
+                                    <span className="tabular-nums font-medium text-slate-700">
+                                      {formatCurrencyBRL(getMetricValue(project))}
+                                    </span>
+                                  </p>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="py-4 px-4 align-top whitespace-nowrap">
+                              <p className="text-sm font-semibold text-slate-800">
+                                {project.partner || "—"}
+                              </p>
+                              <p className="text-xs text-slate-500 tabular-nums mt-0.5">
+                                {project.horizon || "—"}
+                                {project.duration_years
+                                  ? ` · ${project.duration_years} ${project.duration_years === 1 ? "ano" : "anos"}`
+                                  : ""}
+                              </p>
+                            </td>
+                            <td className="py-4 px-4 align-top">
+                              <div className="flex items-center gap-3 pt-1">
+                                <div className="flex-1 h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                                  <div
+                                    className="h-full rounded-full transition-all duration-300"
+                                    style={{ width: `${pct}%`, backgroundColor: vis.barColor }}
+                                  />
+                                </div>
+                                <span
+                                  className={`text-sm font-bold tabular-nums w-14 text-right ${vis.textClass}`}
+                                >
+                                  {pct.toFixed(pct % 1 === 0 ? 0 : 1)}%
+                                </span>
+                              </div>
+                            </td>
+                            <td className="py-4 px-4 align-top max-w-sm">
+                              <p className={`text-xs font-semibold ${vis.textClass}`}>{vis.label}</p>
+                              <p className="text-xs text-slate-500 leading-relaxed mt-0.5">
+                                {snippet || "Aguardando registro de marcos de execução."}
+                              </p>
+                            </td>
+                            <td className="py-4 px-5 align-top text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleSelectProject(project.id, true);
+                                }}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold text-adasa-dark hover:bg-slate-100 transition-colors cursor-pointer"
+                              >
+                                <span>Detalhar</span>
+                                <ChevronRight size={14} />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </React.Fragment>
+                  ))
                 )}
               </tbody>
             </table>
@@ -1176,9 +1419,9 @@ export function PdiDashboardTab({
         </div>
       </section>
 
-      {/* 5. FICHAS TÉCNICAS INDIVIDUAIS DOS PROJETOS (Inspirado nos Slides 5 a 9) */}
-      {activeProject && (
-        <section ref={detailSectionRef} className="flex flex-col gap-3 scroll-mt-6">
+      {/* 5. FICHAS TÉCNICAS COMPLETAS DE TODOS OS PROJETOS (Inspirado nos Slides 5 a 9) */}
+      {filteredProjects.length > 0 && (
+        <section ref={detailSectionRef} className="flex flex-col gap-4 scroll-mt-6">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 px-1">
             <div>
               <p className="text-xs font-semibold text-adasa-dark">Fichas Técnicas dos Projetos</p>
@@ -1186,258 +1429,308 @@ export function PdiDashboardTab({
                 Detalhamento técnico, equipe e entregas
               </h3>
             </div>
-            <p className="text-xs text-slate-500">
-              Selecione um projeto abaixo para consultar justificativa, objetivos, resultados e equipe
+            <p className="text-xs text-slate-500 tabular-nums">
+              {filteredProjects.length}{" "}
+              {filteredProjects.length === 1 ? "ficha técnica listada" : "fichas técnicas listadas"}
             </p>
           </div>
 
-          {/* Seletor segmentado dos projetos */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 custom-scrollbar">
-            {filteredProjects.map((proj) => {
-              const code = projectCodeMap.get(proj.id) || "P";
-              const isSelected = proj.id === activeProject.id;
-              return (
-                <button
-                  key={proj.id}
-                  onClick={() => handleSelectProject(proj.id, false)}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 border ${
-                    isSelected
-                      ? "bg-adasa-dark text-white border-adasa-dark shadow-sm"
-                      : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"
-                  }`}
-                >
-                  {code} · {buildShortProjectTitle(proj.project_name)}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Ficha Técnica Completa do Projeto Selecionado */}
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-            {/* Cabeçalho da Ficha */}
-            <div className="p-6 border-b border-slate-100 flex flex-col lg:flex-row lg:items-start justify-between gap-4">
-              <div className="space-y-1.5 max-w-4xl">
-                <p className="text-xs font-semibold text-adasa-dark">
-                  {activeProject.cycle} · Projeto {projectCodeMap.get(activeProject.id)} ·{" "}
-                  {getNormaForCycle(activeProject.cycle)} · {activeProject.status}
-                </p>
-                <h4 className="text-lg md:text-xl font-bold text-slate-900 leading-snug">
-                  {activeProject.project_name}
-                </h4>
-              </div>
-              {canManagePdi && onOpenManagePdi && (
-                <button
-                  onClick={onOpenManagePdi}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap shrink-0 self-start"
-                >
-                  <span>Editar no cadastro</span>
-                  <ArrowRight size={13} />
-                </button>
-              )}
-            </div>
-
-            {/* Faixa de Métricas da Ficha (estilo Slides 5-9 sem cards aninhados) */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-y sm:divide-y-0 sm:divide-x divide-slate-100 bg-slate-50/60 border-b border-slate-100">
-              <div className="p-4">
-                <p className="text-xs text-slate-500">Investimento PDI</p>
-                <p className="text-sm font-bold text-adasa-dark tabular-nums mt-1">
-                  {formatCurrencyBRL(activeProject.pdi_investment)}
-                </p>
-              </div>
-              <div className="p-4">
-                <p className="text-xs text-slate-500">Contrapartida Parceiro</p>
-                <p className="text-sm font-bold text-slate-800 tabular-nums mt-1">
-                  {formatCurrencyBRL(activeProject.partner_investment)}
-                </p>
-              </div>
-              <div className="p-4">
-                <p className="text-xs text-slate-500">Investimento Total</p>
-                <p className="text-sm font-bold text-slate-900 tabular-nums mt-1">
-                  {formatCurrencyBRL(activeProject.total_investment)}
-                </p>
-              </div>
-              <div className="p-4">
-                <p className="text-xs text-slate-500">Parceiro</p>
-                <p className="text-sm font-bold text-slate-900 mt-1">
-                  {activeProject.partner || "—"}
-                </p>
-              </div>
-              <div className="p-4">
-                <p className="text-xs text-slate-500">Horizonte e Duração</p>
-                <p className="text-sm font-bold text-slate-900 tabular-nums mt-1">
-                  {activeProject.horizon || "—"}
-                  {activeProject.duration_years ? ` (${activeProject.duration_years} ${activeProject.duration_years === 1 ? "ano" : "anos"})` : ""}
-                </p>
-              </div>
-              <div className="p-4">
-                <p className="text-xs text-slate-500">Execução Física</p>
-                <div className="flex items-center gap-2 mt-1.5">
-                  <div className="flex-1 h-2 bg-slate-200 rounded-full overflow-hidden">
-                    <div
-                      className="h-full rounded-full"
-                      style={{
-                        width: `${Math.min(100, Math.max(0, Number(activeProject.physical_execution || 0)))}%`,
-                        backgroundColor: getStatusVisual(activeProject.status).barColor,
-                      }}
-                    />
-                  </div>
-                  <span className="text-sm font-bold text-slate-900 tabular-nums">
-                    {Number(activeProject.physical_execution || 0).toFixed(
-                      Number(activeProject.physical_execution || 0) % 1 === 0 ? 0 : 1
-                    )}
-                    %
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* Corpo da Ficha em 2 Colunas Balanceadas */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-100">
-              {/* Coluna Esquerda: Justificativa + Objetivos */}
-              <div className="p-6 space-y-6">
-                <div className="space-y-2">
-                  <h5 className="text-sm font-bold text-slate-900">Justificativa</h5>
-                  <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-line">
-                    {activeProject.justification || "Justificativa ainda não registrada."}
-                  </p>
-                </div>
-
-                <div className="pt-5 border-t border-slate-100 space-y-2">
-                  <h5 className="text-sm font-bold text-slate-900">Objetivos</h5>
-                  <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-line">
-                    {activeProject.objectives || "Objetivos ainda não registrados."}
-                  </p>
-                </div>
-              </div>
-
-              {/* Coluna Direita: Resultados + Equipe + Mídias */}
-              <div className="p-6 space-y-6">
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <h5 className="text-sm font-bold text-slate-900">
-                      Resultados Obtidos e Situação Atual
-                    </h5>
-                    <span
-                      className={`text-xs font-semibold ${getStatusVisual(activeProject.status).textClass}`}
-                    >
-                      {activeProject.status}
+          <div className="flex flex-col gap-6">
+            {filteredProjects.map((project) => (
+              <div
+                key={project.id}
+                id={`pdi-ficha-${project.id}`}
+                className={`bg-white rounded-2xl border shadow-sm overflow-hidden scroll-mt-6 transition-colors ${
+                  activeProjectId === project.id
+                    ? "border-adasa-mid/60 ring-1 ring-adasa-mid/15"
+                    : "border-slate-200"
+                }`}
+              >
+                {/* Cabeçalho da Ficha */}
+                <div className="p-6 border-b border-slate-100 flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+                  <div className="flex items-start gap-3.5 max-w-4xl">
+                    <span className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-adasa-dark text-white text-sm font-bold tabular-nums shrink-0 mt-0.5 shadow-xs">
+                      {projectCodeMap.get(project.id) || "P"}
                     </span>
-                  </div>
-                  <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-line">
-                    {activeProject.results || "Sem resultados registrados até o momento."}
-                  </p>
-                </div>
-
-                <div className="pt-5 border-t border-slate-100 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h5 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                      <Users size={15} className="text-adasa-dark" />
-                      Equipe do Projeto ({activeProject.team_members?.length || 0})
-                    </h5>
-                    <span className="text-xs text-slate-400">Clique no nome para ver o currículo</span>
-                  </div>
-
-                  {!activeProject.team_members || activeProject.team_members.length === 0 ? (
-                    <p className="text-xs text-slate-400">Nenhum membro vinculado a este projeto.</p>
-                  ) : (
-                    <div className="divide-y divide-slate-100 border-t border-slate-100">
-                      {activeProject.team_members.map((member) => (
-                        <button
-                          key={member.id}
-                          type="button"
-                          onClick={() => setSelectedMember(member)}
-                          className="w-full py-2.5 px-2 -mx-2 rounded-lg hover:bg-slate-50 transition-colors flex items-center justify-between gap-3 text-left cursor-pointer"
-                        >
-                          <div className="min-w-0">
-                            <p className="text-sm font-semibold text-slate-900 truncate">
-                              {member.name}
-                            </p>
-                            <p className="text-xs text-slate-500">{member.role}</p>
-                          </div>
-                          <span className="inline-flex items-center gap-1 text-xs font-medium text-adasa-dark shrink-0">
-                            <Eye size={13} />
-                            Currículo
-                          </span>
-                        </button>
-                      ))}
+                    <div className="space-y-1.5 min-w-0">
+                      <p className="text-xs font-semibold text-adasa-dark">
+                        {project.cycle} · Projeto {projectCodeMap.get(project.id)} ·{" "}
+                        {getCycleNormaLabel(project.cycle)} · {project.status}
+                      </p>
+                      <h4 className="text-lg md:text-xl font-bold text-slate-900 leading-snug">
+                        {project.project_name}
+                      </h4>
                     </div>
-                  )}
+                  </div>
                 </div>
 
-                {/* Imagens e Documentos Anexados (se houver no banco) */}
-                {((activeProject.images && activeProject.images.length > 0) ||
-                  (activeProject.documents && activeProject.documents.length > 0)) && (
-                  <div className="pt-5 border-t border-slate-100 space-y-3">
-                    <h5 className="text-sm font-bold text-slate-900">Acervo e Documentos</h5>
-                    {activeProject.images && activeProject.images.length > 0 && (
-                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                        {activeProject.images.map((img) => {
-                          const captionLabel = img.caption?.trim() || img.file_name;
-                          return (
-                            <button
-                              key={img.id}
-                              type="button"
-                              onClick={() =>
-                                setLightboxImage({ url: img.url, title: captionLabel })
-                              }
-                              className="group rounded-xl overflow-hidden border border-slate-200 bg-white hover:border-adasa-mid/50 transition-colors cursor-pointer text-left flex flex-col"
-                            >
-                              <div className="relative aspect-video w-full bg-slate-100 overflow-hidden">
-                                <img
-                                  src={img.url}
-                                  alt={captionLabel}
-                                  referrerPolicy="no-referrer"
-                                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
-                                />
-                              </div>
-                              {img.caption?.trim() && (
-                                <p
-                                  className="px-2.5 py-1.5 text-[11px] font-medium text-slate-700 line-clamp-2 border-t border-slate-100"
-                                  title={img.caption}
-                                >
-                                  {img.caption}
-                                </p>
-                              )}
-                              <span className="sr-only">Ampliar {captionLabel}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                    {activeProject.documents && activeProject.documents.length > 0 && (
-                      <div className="divide-y divide-slate-100 border-t border-slate-100">
-                        {activeProject.documents.map((doc) => {
-                          const href = doc.external_url || doc.url;
-                          const safe = isSafeUrl(href);
-                          return (
-                            <div
-                              key={doc.id}
-                              className="py-2 flex items-center justify-between gap-3 text-xs"
-                            >
-                              <span className="inline-flex items-center gap-2 text-slate-700 font-medium truncate">
-                                <FileText size={14} className="text-adasa-dark shrink-0" />
-                                <span className="truncate">{doc.file_name}</span>
-                              </span>
-                              {safe && (
-                                <a
-                                  href={href}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 font-semibold text-adasa-dark hover:underline shrink-0"
-                                >
-                                  Abrir
-                                  <ExternalLink size={12} />
-                                </a>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
+                {/* Faixa de Métricas da Ficha (estilo Slides 5-9 sem cards aninhados) */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-y sm:divide-y-0 sm:divide-x divide-slate-100 bg-slate-50/60 border-b border-slate-100">
+                  <div className="p-4">
+                    <p className="text-xs text-slate-500">Investimento PDI</p>
+                    <p className="text-sm font-bold text-adasa-dark tabular-nums mt-1">
+                      {formatCurrencyBRL(project.pdi_investment)}
+                    </p>
                   </div>
-                )}
+                  <div className="p-4">
+                    <p className="text-xs text-slate-500">Contrapartida Parceiro</p>
+                    <p className="text-sm font-bold text-slate-800 tabular-nums mt-1">
+                      {formatCurrencyBRL(project.partner_investment)}
+                    </p>
+                  </div>
+                  <div className="p-4">
+                    <p className="text-xs text-slate-500">Investimento Total</p>
+                    <p className="text-sm font-bold text-slate-900 tabular-nums mt-1">
+                      {formatCurrencyBRL(project.total_investment)}
+                    </p>
+                  </div>
+                  <div className="p-4">
+                    <p className="text-xs text-slate-500">Parceiro</p>
+                    <p className="text-sm font-bold text-slate-900 mt-1">
+                      {project.partner || "—"}
+                    </p>
+                  </div>
+                  <div className="p-4">
+                    <p className="text-xs text-slate-500">Horizonte e Duração</p>
+                    <p className="text-sm font-bold text-slate-900 tabular-nums mt-1">
+                      {project.horizon || "—"}
+                      {project.duration_years
+                        ? ` (${project.duration_years} ${project.duration_years === 1 ? "ano" : "anos"})`
+                        : ""}
+                    </p>
+                  </div>
+                  <div className="p-4">
+                    <p className="text-xs text-slate-500">Execução Física</p>
+                    <div className="flex items-center gap-2 mt-1.5">
+                      <div className="flex-1 h-2 bg-slate-200 rounded-full overflow-hidden">
+                        <div
+                          className="h-full rounded-full"
+                          style={{
+                            width: `${Math.min(100, Math.max(0, Number(project.physical_execution || 0)))}%`,
+                            backgroundColor: getStatusVisual(project.status).barColor,
+                          }}
+                        />
+                      </div>
+                      <span className="text-sm font-bold text-slate-900 tabular-nums">
+                        {Number(project.physical_execution || 0).toFixed(
+                          Number(project.physical_execution || 0) % 1 === 0 ? 0 : 1
+                        )}
+                        %
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Corpo da Ficha em 2 Colunas Balanceadas */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-100">
+                  {/* Coluna Esquerda: Justificativa + Objetivos */}
+                  <div className="p-6 space-y-6">
+                    <div className="space-y-2">
+                      <h5 className="text-sm font-bold text-slate-900">Justificativa</h5>
+                      <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-line">
+                        {project.justification || "Justificativa ainda não registrada."}
+                      </p>
+                    </div>
+
+                    <div className="pt-5 border-t border-slate-100 space-y-2">
+                      <h5 className="text-sm font-bold text-slate-900">Objetivos</h5>
+                      <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-line">
+                        {project.objectives || "Objetivos ainda não registrados."}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Coluna Direita: Resultados + Equipe + Mídias */}
+                  <div className="p-6 space-y-6">
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <h5 className="text-sm font-bold text-slate-900">
+                          Resultados Obtidos e Situação Atual
+                        </h5>
+                        <span
+                          className={`text-xs font-semibold ${getStatusVisual(project.status).textClass}`}
+                        >
+                          {project.status}
+                        </span>
+                      </div>
+                      <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-line">
+                        {project.results || "Sem resultados registrados até o momento."}
+                      </p>
+                    </div>
+
+                    <div className="pt-5 border-t border-slate-100 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h5 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                          <Users size={15} className="text-adasa-dark" />
+                          Equipe do Projeto ({project.team_members?.length || 0})
+                        </h5>
+                        <span className="text-xs text-slate-400">Clique no nome para ver o currículo</span>
+                      </div>
+
+                      {!project.team_members || project.team_members.length === 0 ? (
+                        <p className="text-xs text-slate-400">Nenhum membro vinculado a este projeto.</p>
+                      ) : (
+                        <div className="divide-y divide-slate-100 border-t border-slate-100">
+                          {project.team_members.map((member) => (
+                            <button
+                              key={member.id}
+                              type="button"
+                              onClick={() => setSelectedMember(member)}
+                              className="w-full py-2.5 px-2 -mx-2 rounded-lg hover:bg-slate-50 transition-colors flex items-center justify-between gap-3 text-left cursor-pointer"
+                            >
+                              <div className="min-w-0">
+                                <p className="text-sm font-semibold text-slate-900 truncate">
+                                  {member.name}
+                                </p>
+                                <p className="text-xs text-slate-500">{member.role}</p>
+                              </div>
+                              <span className="inline-flex items-center gap-1 text-xs font-medium text-adasa-dark shrink-0">
+                                <Eye size={13} />
+                                Currículo
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Anexos (Resolução do Ciclo, Documentos e Acervo Fotográfico) */}
+                    {(() => {
+                      const cycleResolution =
+                        project.cycle_resolution || cycleResolutionMap.get(project.cycle) || null;
+                      const hasImages = Boolean(project.images && project.images.length > 0);
+                      const hasDocuments = Boolean(project.documents && project.documents.length > 0);
+                      if (!cycleResolution && !hasImages && !hasDocuments) return null;
+
+                      const resolutionTitle = cycleResolution
+                        ? formatPdiResolutionTitle(cycleResolution)
+                        : "";
+                      const resolutionHasSafeLink = cycleResolution
+                        ? isSafeUrl(cycleResolution.link)
+                        : false;
+
+                      return (
+                        <div className="pt-5 border-t border-slate-100 space-y-3">
+                          <h5 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                            <Paperclip size={15} className="text-adasa-dark" />
+                            Anexos
+                          </h5>
+
+                          {(cycleResolution || hasDocuments) && (
+                            <div className="divide-y divide-slate-100 border-t border-slate-100">
+                              {cycleResolution && (
+                                <div className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                                  <div
+                                    className="inline-flex items-start gap-2 text-slate-700 min-w-0"
+                                    title={cycleResolution.ementa || resolutionTitle}
+                                  >
+                                    <FileText size={14} className="text-adasa-dark shrink-0 mt-0.5" />
+                                    <div className="min-w-0">
+                                      <p className="font-semibold text-slate-900 truncate">
+                                        {resolutionTitle}
+                                      </p>
+                                      <p className="text-[11px] text-slate-500 truncate">
+                                        Resolução de aprovação do {project.cycle}
+                                      </p>
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-3 shrink-0">
+                                    {resolutionHasSafeLink ? (
+                                      <a
+                                        href={cycleResolution.link}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center gap-1 font-semibold text-adasa-dark hover:underline shrink-0"
+                                      >
+                                        Abrir
+                                        <ExternalLink size={12} />
+                                      </a>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => setSelectedResolution(cycleResolution)}
+                                        className="inline-flex items-center gap-1 font-semibold text-adasa-dark hover:underline shrink-0 cursor-pointer"
+                                      >
+                                        Ver resolução
+                                        <Eye size={12} />
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+
+                              {hasDocuments &&
+                                project.documents.map((doc) => {
+                                  const href = doc.external_url || doc.url;
+                                  const safe = isSafeUrl(href);
+                                  return (
+                                    <div
+                                      key={doc.id}
+                                      className="py-2 flex items-center justify-between gap-3 text-xs"
+                                    >
+                                      <span className="inline-flex items-center gap-2 text-slate-700 font-medium truncate">
+                                        <FileText size={14} className="text-adasa-dark shrink-0" />
+                                        <span className="truncate">{doc.file_name}</span>
+                                      </span>
+                                      {safe && (
+                                        <a
+                                          href={href}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="inline-flex items-center gap-1 font-semibold text-adasa-dark hover:underline shrink-0"
+                                        >
+                                          Abrir
+                                          <ExternalLink size={12} />
+                                        </a>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                            </div>
+                          )}
+
+                          {hasImages && (
+                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-1">
+                              {project.images.map((img) => {
+                                const captionLabel = img.caption?.trim() || img.file_name;
+                                return (
+                                  <button
+                                    key={img.id}
+                                    type="button"
+                                    onClick={() =>
+                                      setLightboxImage({ url: img.url, title: captionLabel })
+                                    }
+                                    className="group rounded-xl overflow-hidden border border-slate-200 bg-white hover:border-adasa-mid/50 transition-colors cursor-pointer text-left flex flex-col"
+                                  >
+                                    <div className="relative aspect-video w-full bg-slate-100 overflow-hidden">
+                                      <img
+                                        src={img.url}
+                                        alt={captionLabel}
+                                        referrerPolicy="no-referrer"
+                                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                                      />
+                                    </div>
+                                    {img.caption?.trim() && (
+                                      <p
+                                        className="px-2.5 py-1.5 text-[11px] font-medium text-slate-700 line-clamp-2 border-t border-slate-100"
+                                        title={img.caption}
+                                      >
+                                        {img.caption}
+                                      </p>
+                                    )}
+                                    <span className="sr-only">Ampliar {captionLabel}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  </div>
+                </div>
               </div>
-            </div>
+            ))}
           </div>
         </section>
       )}
@@ -1510,6 +1803,14 @@ export function PdiDashboardTab({
             </div>
           </div>
         </div>
+      )}
+
+      {/* MODAL: DETALHES DA RESOLUÇÃO VINCULADA AO CICLO */}
+      {selectedResolution && (
+        <ResolutionDetailsModal
+          resolution={selectedResolution}
+          onClose={() => setSelectedResolution(null)}
+        />
       )}
     </div>
   );

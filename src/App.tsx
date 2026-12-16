@@ -563,8 +563,8 @@ export default function App() {
     }
   }, [isDarkMode]);
   const [isNotificationSidebarCollapsed, setIsNotificationSidebarCollapsed] = useState<boolean>(() => {
-    const initialTarget = resolveDeepLinkTabFromLocation() || getStoredPostLoginRedirectTab();
-    return initialTarget === "reg_subsidios";
+    const initialTarget = resolveDeepLinkTabFromLocation() || getStoredPostLoginRedirectTab() || "home";
+    return initialTarget !== "home";
   });
   const [notificationsMenuOpen, setNotificationsMenuOpen] = useState(true);
   const [notificationFilter, setNotificationFilter] = useState("unread");
@@ -584,9 +584,8 @@ export default function App() {
       currentUser?.roleId === "role_1795107377511" ||
       currentUser?.roleId === "participante" ||
       String((currentUser as any)?.roleName || "").trim().toLowerCase() === "participante";
-    const target = resolveDeepLinkTabFromLocation() || getStoredPostLoginRedirectTab();
-    const shouldCollapseNotif =
-      target === "reg_subsidios" || isParticipantUser;
+    const target = resolveDeepLinkTabFromLocation() || getStoredPostLoginRedirectTab() || "home";
+    const shouldCollapseNotif = target !== "home" || isParticipantUser;
     setIsNotificationSidebarCollapsed(shouldCollapseNotif);
     setNotificationsMenuOpen(true);
     try {
@@ -1127,9 +1126,12 @@ export default function App() {
   }, [expandedSidebarSections]);
 
   useEffect(() => {
-    if (activeTab === "reg_subsidios") {
-      setIsNotificationSidebarCollapsed(true);
-    }
+    const isParticipantUser =
+      currentUser?.roleId === "role_1795107377511" ||
+      currentUser?.roleId === "participante" ||
+      String((currentUser as any)?.roleName || "").trim().toLowerCase() === "participante";
+    // A barra de notificações abre expandida apenas na página inicial; nas demais páginas inicia recolhida
+    setIsNotificationSidebarCollapsed(activeTab !== "home" || isParticipantUser);
     if (activeTab === "home") {
       setExpandedSidebarSections({
         planning: true,
@@ -1869,9 +1871,7 @@ export default function App() {
   const handleTabChange = (newTab: typeof activeTab) => {
     setActiveTab(newTab);
     setIsMobileMenuOpen(false);
-    if (newTab === "reg_subsidios") {
-      setIsNotificationSidebarCollapsed(true);
-    }
+    setIsNotificationSidebarCollapsed(newTab !== "home");
     if (typeof window !== "undefined") {
       const currentTarget = resolveDeepLinkTabFromLocation();
       if (currentTarget && currentTarget !== newTab) {
@@ -4579,7 +4579,7 @@ const renderSupplyTable = () => {
                       ← Voltar para Painéis Públicos
                     </button>
                   </div>
-                  <PdiDashboardTab showToast={showToast} canManagePdi={false} />
+                  <PdiDashboardTab showToast={showToast} />
                 </div>
               ) : publicTabName === "reg_guardiao_painel" || publicTabName === "guardiao" ? (
                 <div className="space-y-6">
@@ -4594,7 +4594,7 @@ const renderSupplyTable = () => {
                       ← Voltar para Painéis Públicos
                     </button>
                   </div>
-                  <GuardiaoDashboardTab showToast={showToast} canManageGuardiao={false} />
+                  <GuardiaoDashboardTab showToast={showToast} />
                 </div>
               ) : publicTabName === "analyze" || publicTabName === "balanco" ? (
                 <div className="space-y-6">
@@ -11257,11 +11257,7 @@ const renderSupplyTable = () => {
               transition={{ duration: 0.3, ease: "easeOut" }}
               className="w-full"
             >
-              <PdiDashboardTab
-                showToast={showToast}
-                canManagePdi={checkPermission("reg_pdi", "view")}
-                onOpenManagePdi={() => handleTabChange("reg_pdi")}
-              />
+              <PdiDashboardTab showToast={showToast} />
             </motion.div>
             </RequirePermission>
           ) : activeTab === "reg_guardiao" ? (
@@ -11287,11 +11283,7 @@ const renderSupplyTable = () => {
               transition={{ duration: 0.3, ease: "easeOut" }}
               className="w-full"
             >
-              <GuardiaoDashboardTab
-                showToast={showToast}
-                canManageGuardiao={checkPermission("reg_guardiao", "view")}
-                onOpenManageGuardiao={() => handleTabChange("reg_guardiao")}
-              />
+              <GuardiaoDashboardTab showToast={showToast} />
             </motion.div>
             </RequirePermission>
           ) : activeTab === "pub_cadastro" ? (

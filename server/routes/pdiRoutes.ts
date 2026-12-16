@@ -69,13 +69,22 @@ export async function ensurePdiTables(client: PoolClient): Promise<void> {
       name VARCHAR(120) NOT NULL UNIQUE,
       management_resource NUMERIC(15,2) NOT NULL DEFAULT 0,
       notes TEXT DEFAULT '',
+      resolution_id INTEGER,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
 
     ALTER TABLE re_pdi_cycles ADD COLUMN IF NOT EXISTS management_resource NUMERIC(15,2) NOT NULL DEFAULT 0;
     ALTER TABLE re_pdi_cycles ADD COLUMN IF NOT EXISTS notes TEXT DEFAULT '';
+    ALTER TABLE re_pdi_cycles ADD COLUMN IF NOT EXISTS resolution_id INTEGER;
     ALTER TABLE re_pdi_cycles ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+
+    CREATE TABLE IF NOT EXISTS re_pdi_program_resolutions (
+      id SERIAL PRIMARY KEY,
+      resolution_id INTEGER NOT NULL UNIQUE,
+      notes TEXT DEFAULT '',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
 
     CREATE TABLE IF NOT EXISTS re_pdi_partners (
       id SERIAL PRIMARY KEY,
@@ -143,6 +152,79 @@ export async function ensurePdiTables(client: PoolClient): Promise<void> {
   `);
 }
 
+const CYCLE_SELECT_SQL = `
+  SELECT c.id,
+         c.name,
+         COALESCE(c.management_resource, 0) AS management_resource,
+         COALESCE(c.notes, '') AS notes,
+         c.resolution_id,
+         r.id AS res_id,
+         r.especie AS res_especie,
+         r.numero AS res_numero,
+         r.ano AS res_ano,
+         r.data AS res_data,
+         r.ementa AS res_ementa,
+         r.situacao AS res_situacao,
+         r.link AS res_link
+  FROM re_pdi_cycles c
+  LEFT JOIN re_resolutions r ON r.id = c.resolution_id
+`;
+
+function formatResolutionSummary(row: any) {
+  if (!row || !row.res_id) return null;
+  return {
+    id: Number(row.res_id),
+    especie: row.res_especie || "Resolução",
+    numero: row.res_numero !== null && row.res_numero !== undefined ? Number(row.res_numero) : null,
+    ano: row.res_ano !== null && row.res_ano !== undefined ? Number(row.res_ano) : null,
+    data: row.res_data || "",
+    ementa: row.res_ementa || "",
+    situacao: row.res_situacao || "",
+    link: row.res_link || "",
+  };
+}
+
+function formatCycleRow(c: any) {
+  const resolution = formatResolutionSummary(c);
+  return {
+    id: Number(c.id),
+    name: c.name,
+    management_resource: Number(c.management_resource || 0),
+    notes: c.notes || "",
+    resolution_id: resolution ? resolution.id : null,
+    resolution,
+  };
+}
+
+const PROGRAM_RESOLUTION_SELECT_SQL = `
+  SELECT pr.id AS link_id,
+         pr.resolution_id,
+         COALESCE(pr.notes, '') AS pr_notes,
+         pr.created_at AS pr_created_at,
+         r.id AS res_id,
+         r.especie AS res_especie,
+         r.numero AS res_numero,
+         r.ano AS res_ano,
+         r.data AS res_data,
+         r.ementa AS res_ementa,
+         r.situacao AS res_situacao,
+         r.link AS res_link
+  FROM re_pdi_program_resolutions pr
+  JOIN re_resolutions r ON r.id = pr.resolution_id
+`;
+
+function formatProgramResolutionRow(row: any) {
+  const resolution = formatResolutionSummary(row);
+  if (!resolution) return null;
+  return {
+    link_id: Number(row.link_id),
+    resolution_id: resolution.id,
+    notes: row.pr_notes || "",
+    created_at: row.pr_created_at,
+    resolution,
+  };
+}
+
 async function fetchHydratedProjects(pool: Pool, singleId?: number) {
   const projQuery = singleId
     ? await pool.query("SELECT * FROM re_pdi_projects WHERE id = $1", [singleId])
@@ -152,7 +234,7 @@ async function fetchHydratedProjects(pool: Pool, singleId?: number) {
 
   const projectIds = projQuery.rows.map((r) => Number(r.id));
 
-  const [teamLinksRes, mediaRes] = await Promise.all([
+  const [teamLinksRes, mediaRes, cycleResolutionsRes] = await Promise.all([
     pool.query(
       `SELECT pt.project_id, t.id, t.name, t.role, t.curriculum, t.created_at
        FROM re_pdi_project_team pt
@@ -169,7 +251,28 @@ async function fetchHydratedProjects(pool: Pool, singleId?: number) {
        ORDER BY id ASC`,
       [projectIds]
     ),
+    pool.query(
+      `SELECT c.name AS cycle_name,
+              r.id AS res_id,
+              r.especie AS res_especie,
+              r.numero AS res_numero,
+              r.ano AS res_ano,
+              r.data AS res_data,
+              r.ementa AS res_ementa,
+              r.situacao AS res_situacao,
+              r.link AS res_link
+       FROM re_pdi_cycles c
+       JOIN re_resolutions r ON r.id = c.resolution_id`
+    ),
   ]);
+
+  const resolutionByCycle = new Map<string, ReturnType<typeof formatResolutionSummary>>();
+  for (const row of cycleResolutionsRes.rows) {
+    const summary = formatResolutionSummary(row);
+    if (row.cycle_name && summary) {
+      resolutionByCycle.set(row.cycle_name, summary);
+    }
+  }
 
   const teamByProject = new Map<number, any[]>();
   for (const row of teamLinksRes.rows) {
@@ -251,6 +354,7 @@ async function fetchHydratedProjects(pool: Pool, singleId?: number) {
       team_members: teamByProject.get(id) || [],
       images: imagesByProject.get(id) || [],
       documents: docsByProject.get(id) || [],
+      cycle_resolution: resolutionByCycle.get(row.cycle || "") || null,
       created_at: row.created_at,
       updated_at: row.updated_at,
     };
@@ -299,29 +403,28 @@ export function createPdiRouter(getDbPool: () => Pool): express.Router {
     limits: { fileSize: 25 * 1024 * 1024, files: 20 },
   });
 
-  // Options (Cycles + Partners)
+  // Options (Cycles + Partners + Program Resolutions)
   router.get("/options", async (_req, res) => {
     try {
       const pool = getDbPool();
-      const [cyclesRes, partnersRes] = await Promise.all([
-        pool.query(
-          "SELECT id, name, COALESCE(management_resource, 0) AS management_resource, COALESCE(notes, '') AS notes FROM re_pdi_cycles ORDER BY id ASC"
-        ),
+      const [cyclesRes, partnersRes, programRes] = await Promise.all([
+        pool.query(`${CYCLE_SELECT_SQL} ORDER BY c.id ASC`),
         pool.query("SELECT id, name FROM re_pdi_partners ORDER BY name ASC"),
+        pool.query(
+          `${PROGRAM_RESOLUTION_SELECT_SQL} ORDER BY r.ano ASC NULLS LAST, r.numero ASC NULLS LAST, pr.id ASC`
+        ),
       ]);
       res.json({
         success: true,
         data: {
-          cycles: cyclesRes.rows.map((c) => ({
-            id: Number(c.id),
-            name: c.name,
-            management_resource: Number(c.management_resource || 0),
-            notes: c.notes || "",
-          })),
+          cycles: cyclesRes.rows.map(formatCycleRow),
           partners: partnersRes.rows.map((p) => ({
             id: Number(p.id),
             name: p.name,
           })),
+          program_resolutions: programRes.rows
+            .map(formatProgramResolutionRow)
+            .filter(Boolean),
         },
       });
     } catch (error: any) {
@@ -330,21 +433,14 @@ export function createPdiRouter(getDbPool: () => Pool): express.Router {
     }
   });
 
-  // Cycles CRUD (including Recurso de Gerenciamento)
+  // Cycles CRUD (including Recurso de Gerenciamento and linked Resolution)
   router.get("/cycles", async (_req, res) => {
     try {
       const pool = getDbPool();
-      const result = await pool.query(
-        "SELECT id, name, COALESCE(management_resource, 0) AS management_resource, COALESCE(notes, '') AS notes FROM re_pdi_cycles ORDER BY id ASC"
-      );
+      const result = await pool.query(`${CYCLE_SELECT_SQL} ORDER BY c.id ASC`);
       res.json({
         success: true,
-        data: result.rows.map((c) => ({
-          id: Number(c.id),
-          name: c.name,
-          management_resource: Number(c.management_resource || 0),
-          notes: c.notes || "",
-        })),
+        data: result.rows.map(formatCycleRow),
       });
     } catch (error: any) {
       console.error("Erro ao listar ciclos PDI:", error);
@@ -360,33 +456,41 @@ export function createPdiRouter(getDbPool: () => Pool): express.Router {
       }
       const managementResource = parseNonNegativeNumber(req.body?.management_resource);
       const notes = String(req.body?.notes || "").trim();
+      const hasResolutionId = Object.prototype.hasOwnProperty.call(req.body || {}, "resolution_id");
+      const resolutionId = hasResolutionId ? parseOptionalInt(req.body?.resolution_id) : null;
 
       const pool = getDbPool();
+      if (resolutionId !== null) {
+        const resExists = await pool.query("SELECT id FROM re_resolutions WHERE id = $1", [resolutionId]);
+        if (resExists.rows.length === 0) {
+          return res.status(400).json({ success: false, error: "Resolução selecionada não foi encontrada." });
+        }
+      }
+
       const result = await pool.query(
-        `INSERT INTO re_pdi_cycles (name, management_resource, notes, updated_at)
-         VALUES ($1, $2, $3, NOW())
+        `INSERT INTO re_pdi_cycles (name, management_resource, notes, resolution_id, updated_at)
+         VALUES ($1, $2, $3, $4, NOW())
          ON CONFLICT (name) DO UPDATE SET
-           management_resource = CASE WHEN $4 THEN EXCLUDED.management_resource ELSE re_pdi_cycles.management_resource END,
-           notes = CASE WHEN $5 THEN EXCLUDED.notes ELSE re_pdi_cycles.notes END,
+           management_resource = CASE WHEN $5 THEN EXCLUDED.management_resource ELSE re_pdi_cycles.management_resource END,
+           notes = CASE WHEN $6 THEN EXCLUDED.notes ELSE re_pdi_cycles.notes END,
+           resolution_id = CASE WHEN $7 THEN EXCLUDED.resolution_id ELSE re_pdi_cycles.resolution_id END,
            updated_at = NOW()
-         RETURNING id, name, management_resource, notes`,
+         RETURNING id`,
         [
           name,
           managementResource,
           notes,
+          resolutionId,
           req.body?.management_resource !== undefined,
           req.body?.notes !== undefined,
+          hasResolutionId,
         ]
       );
-      const row = result.rows[0];
+      const savedId = Number(result.rows[0].id);
+      const hydrated = await pool.query(`${CYCLE_SELECT_SQL} WHERE c.id = $1`, [savedId]);
       res.json({
         success: true,
-        data: {
-          id: Number(row.id),
-          name: row.name,
-          management_resource: Number(row.management_resource || 0),
-          notes: row.notes || "",
-        },
+        data: formatCycleRow(hydrated.rows[0]),
       });
     } catch (error: any) {
       console.error("Erro ao cadastrar ciclo PDI:", error);
@@ -403,6 +507,8 @@ export function createPdiRouter(getDbPool: () => Pool): express.Router {
 
     const managementResource = parseNonNegativeNumber(req.body?.management_resource);
     const notes = String(req.body?.notes || "").trim();
+    const hasResolutionId = Object.prototype.hasOwnProperty.call(req.body || {}, "resolution_id");
+    const resolutionId = hasResolutionId ? parseOptionalInt(req.body?.resolution_id) : null;
 
     const pool = getDbPool();
     const client = await pool.connect();
@@ -413,14 +519,25 @@ export function createPdiRouter(getDbPool: () => Pool): express.Router {
         await client.query("ROLLBACK");
         return res.status(404).json({ success: false, error: "Ciclo não encontrado." });
       }
+      if (hasResolutionId && resolutionId !== null) {
+        const resExists = await client.query("SELECT id FROM re_resolutions WHERE id = $1", [resolutionId]);
+        if (resExists.rows.length === 0) {
+          await client.query("ROLLBACK");
+          return res.status(400).json({ success: false, error: "Resolução selecionada não foi encontrada." });
+        }
+      }
+
       const previousName = existing.rows[0].name;
 
-      const updated = await client.query(
+      await client.query(
         `UPDATE re_pdi_cycles
-         SET name = $1, management_resource = $2, notes = $3, updated_at = NOW()
-         WHERE id = $4
-         RETURNING id, name, management_resource, notes`,
-        [name, managementResource, notes, id]
+         SET name = $1,
+             management_resource = $2,
+             notes = $3,
+             resolution_id = CASE WHEN $4 THEN $5::integer ELSE resolution_id END,
+             updated_at = NOW()
+         WHERE id = $6`,
+        [name, managementResource, notes, hasResolutionId, resolutionId, id]
       );
 
       if (previousName && previousName !== name) {
@@ -431,15 +548,10 @@ export function createPdiRouter(getDbPool: () => Pool): express.Router {
       }
 
       await client.query("COMMIT");
-      const row = updated.rows[0];
+      const hydrated = await pool.query(`${CYCLE_SELECT_SQL} WHERE c.id = $1`, [id]);
       res.json({
         success: true,
-        data: {
-          id: Number(row.id),
-          name: row.name,
-          management_resource: Number(row.management_resource || 0),
-          notes: row.notes || "",
-        },
+        data: formatCycleRow(hydrated.rows[0]),
       });
     } catch (error: any) {
       await client.query("ROLLBACK").catch(() => {});
@@ -479,6 +591,87 @@ export function createPdiRouter(getDbPool: () => Pool): express.Router {
     } catch (error: any) {
       console.error("Erro ao excluir ciclo PDI:", error);
       res.status(500).json({ success: false, error: "Erro ao excluir ciclo do PDI." });
+    }
+  });
+
+  // Program-level Resolutions (Normas gerais que aprovam/regulam o Programa PDI como um todo)
+  router.get("/program-resolutions", async (_req, res) => {
+    try {
+      const pool = getDbPool();
+      const result = await pool.query(
+        `${PROGRAM_RESOLUTION_SELECT_SQL} ORDER BY r.ano ASC NULLS LAST, r.numero ASC NULLS LAST, pr.id ASC`
+      );
+      res.json({
+        success: true,
+        data: result.rows.map(formatProgramResolutionRow).filter(Boolean),
+      });
+    } catch (error: any) {
+      console.error("Erro ao listar resoluções do programa PDI:", error);
+      res.status(500).json({
+        success: false,
+        error: "Erro ao listar resoluções gerais do Programa PDI.",
+      });
+    }
+  });
+
+  router.post("/program-resolutions", async (req, res) => {
+    const resolutionId = parseOptionalInt(req.body?.resolution_id);
+    if (!resolutionId) {
+      return res.status(400).json({
+        success: false,
+        error: "Selecione uma resolução válida do módulo de resoluções.",
+      });
+    }
+    const notes = String(req.body?.notes || "").trim().slice(0, 500);
+
+    try {
+      const pool = getDbPool();
+      const resExists = await pool.query("SELECT id FROM re_resolutions WHERE id = $1", [resolutionId]);
+      if (resExists.rows.length === 0) {
+        return res.status(404).json({
+          success: false,
+          error: "Resolução selecionada não foi encontrada.",
+        });
+      }
+
+      const saved = await pool.query(
+        `INSERT INTO re_pdi_program_resolutions (resolution_id, notes)
+         VALUES ($1, $2)
+         ON CONFLICT (resolution_id) DO UPDATE SET
+           notes = CASE WHEN $3 THEN EXCLUDED.notes ELSE re_pdi_program_resolutions.notes END
+         RETURNING id`,
+        [resolutionId, notes, req.body?.notes !== undefined]
+      );
+      const linkId = Number(saved.rows[0].id);
+      const hydrated = await pool.query(`${PROGRAM_RESOLUTION_SELECT_SQL} WHERE pr.id = $1`, [linkId]);
+      res.json({
+        success: true,
+        data: formatProgramResolutionRow(hydrated.rows[0]),
+      });
+    } catch (error: any) {
+      console.error("Erro ao vincular resolução ao programa PDI:", error);
+      res.status(500).json({
+        success: false,
+        error: "Erro ao vincular resolução ao Programa PDI.",
+      });
+    }
+  });
+
+  router.delete("/program-resolutions/:id", async (req, res) => {
+    const id = parseOptionalInt(req.params.id);
+    if (!id) {
+      return res.status(400).json({ success: false, error: "ID de vínculo inválido." });
+    }
+    try {
+      const pool = getDbPool();
+      await pool.query("DELETE FROM re_pdi_program_resolutions WHERE id = $1", [id]);
+      res.json({ success: true });
+    } catch (error: any) {
+      console.error("Erro ao desvincular resolução do programa PDI:", error);
+      res.status(500).json({
+        success: false,
+        error: "Erro ao remover vínculo da resolução do Programa PDI.",
+      });
     }
   });
 

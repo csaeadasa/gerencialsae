@@ -46,8 +46,6 @@ import type { GuardiaoAward, GuardiaoCompany } from "./GuardiaoAguaTab";
 
 interface GuardiaoDashboardTabProps {
   showToast?: (title: string, message: string, type: "success" | "error" | "warning" | "info") => void;
-  onOpenManageGuardiao?: () => void;
-  canManageGuardiao?: boolean;
 }
 
 type ChartDimension = "uses" | "sources";
@@ -188,8 +186,6 @@ function getCategoryVisual(category: string): {
 
 export function GuardiaoDashboardTab({
   showToast,
-  onOpenManageGuardiao,
-  canManageGuardiao = false,
 }: GuardiaoDashboardTabProps) {
   const [awards, setAwards] = useState<GuardiaoAward[]>([]);
   const [companies, setCompanies] = useState<GuardiaoCompany[]>([]);
@@ -288,6 +284,42 @@ export function GuardiaoDashboardTab({
       return matchYear && matchCategory && matchSource && matchQuery;
     });
   }, [awards, selectedYear, selectedCategory, selectedSource, searchQuery]);
+
+  const groupedAwardsByEdition = useMemo(() => {
+    const groupsMap = new Map<
+      string,
+      { edition: string; year: number; items: GuardiaoAward[] }
+    >();
+
+    filteredAwards.forEach((award) => {
+      const editionLabel =
+        (award.award_edition || "").trim() ||
+        (award.award_year
+          ? `Prêmio Guardião da Água ${award.award_year}`
+          : "Prêmio Guardião da Água");
+      const yearFromLabelMatch = editionLabel.match(/\b(19|20)\d{2}\b/);
+      const yearValue =
+        Number(award.award_year || 0) ||
+        (yearFromLabelMatch ? Number(yearFromLabelMatch[0]) : 0);
+
+      const existing = groupsMap.get(editionLabel);
+      if (existing) {
+        existing.items.push(award);
+        if (yearValue > existing.year) existing.year = yearValue;
+      } else {
+        groupsMap.set(editionLabel, {
+          edition: editionLabel,
+          year: yearValue,
+          items: [award],
+        });
+      }
+    });
+
+    return Array.from(groupsMap.values()).sort((a, b) => {
+      if (b.year !== a.year) return b.year - a.year;
+      return b.edition.localeCompare(a.edition, "pt-BR");
+    });
+  }, [filteredAwards]);
 
   useEffect(() => {
     if (filteredAwards.length === 0) {
@@ -388,8 +420,13 @@ export function GuardiaoDashboardTab({
 
   const handleSelectAward = (awardId: number, scrollToDetail = false) => {
     setActiveAwardId(awardId);
-    if (scrollToDetail && detailSectionRef.current) {
-      detailSectionRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (scrollToDetail) {
+      const targetEl = document.getElementById(`guardiao-ficha-${awardId}`);
+      if (targetEl) {
+        targetEl.scrollIntoView({ behavior: "smooth", block: "start" });
+      } else if (detailSectionRef.current) {
+        detailSectionRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
     }
   };
 
@@ -476,15 +513,6 @@ export function GuardiaoDashboardTab({
             fontes alternativas, usos não potáveis e acervo fotográfico neste painel.
           </p>
         </div>
-        {canManageGuardiao && onOpenManageGuardiao && (
-          <button
-            onClick={onOpenManageGuardiao}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-adasa-dark hover:bg-adasa-hover text-white text-xs font-semibold transition-colors cursor-pointer"
-          >
-            <span>Abrir Gerenciar Prêmio Guardião da Água</span>
-            <ArrowRight size={14} />
-          </button>
-        )}
       </div>
     );
   }
@@ -519,15 +547,6 @@ export function GuardiaoDashboardTab({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            {canManageGuardiao && onOpenManageGuardiao && (
-              <button
-                onClick={onOpenManageGuardiao}
-                className="inline-flex items-center gap-2 px-4 py-2 bg-white text-adasa-dark hover:bg-slate-100 transition-colors rounded-xl text-xs font-semibold shadow-sm cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <FolderKanban size={14} />
-                <span>Gerenciar Prêmio</span>
-              </button>
-            )}
             <button
               onClick={handleSharePanel}
               className="inline-flex items-center gap-2 px-4 py-2 bg-white/10 hover:bg-white/20 transition-colors text-white border border-white/20 rounded-xl text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
@@ -1093,107 +1112,131 @@ export function GuardiaoDashboardTab({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredAwards.length === 0 ? (
+                {groupedAwardsByEdition.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="py-10 text-center text-sm text-slate-400">
                       Nenhuma instituição premiada encontrada para os filtros aplicados.
                     </td>
                   </tr>
                 ) : (
-                  filteredAwards.map((award) => {
-                    const isSelected = activeAwardId === award.id;
-                    const catVis = getCategoryVisual(award.category);
-                    const coverImg = award.images?.[0];
-
-                    return (
-                      <tr
-                        key={award.id}
-                        onClick={() => handleSelectAward(award.id, true)}
-                        className={`transition-colors cursor-pointer ${
-                          isSelected ? "bg-indigo-50/40" : "hover:bg-slate-50/80"
-                        }`}
-                      >
-                        <td className="py-4 px-5 align-top max-w-md">
-                          <div className="flex items-start gap-3">
-                            {coverImg ? (
-                              <img
-                                src={coverImg.url}
-                                alt={award.awardee_name}
-                                className="w-12 h-12 rounded-xl object-cover border border-slate-200 shrink-0 bg-slate-100"
-                              />
-                            ) : (
-                              <span className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-adasa-dark text-white text-xs font-bold tabular-nums shrink-0">
-                                {award.award_year || "—"}
+                  groupedAwardsByEdition.map((group) => (
+                    <React.Fragment key={group.edition}>
+                      <tr className="bg-adasa-dark/[0.045] border-y border-slate-200/80">
+                        <td colSpan={5} className="py-2.5 px-5">
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-2">
+                              <span className="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-adasa-dark text-white shrink-0">
+                                <Award size={13} />
                               </span>
-                            )}
-                            <div className="min-w-0">
-                              <p className="text-sm font-semibold text-slate-900 leading-snug">
-                                {award.awardee_name}
-                              </p>
-                              <p className="text-xs text-slate-500 mt-1">
-                                {award.award_edition}
-                                {award.images && award.images.length > 0
-                                  ? ` · ${award.images.length} fotos`
-                                  : ""}
-                              </p>
+                              <span className="text-xs font-bold text-adasa-dark tracking-tight">
+                                {group.edition}
+                              </span>
                             </div>
+                            <span className="text-[11px] font-semibold text-slate-500 tabular-nums">
+                              {group.items.length}{" "}
+                              {group.items.length === 1
+                                ? "instituição premiada"
+                                : "instituições premiadas"}
+                            </span>
                           </div>
-                        </td>
-
-                        <td className="py-4 px-4 align-top whitespace-nowrap">
-                          <span
-                            className={`inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-semibold border ${catVis.badgeClass}`}
-                          >
-                            {award.category}
-                          </span>
-                          <p className="text-xs text-slate-500 tabular-nums mt-1.5">
-                            Implantação: {formatImplementationDate(award.implementation_date)}
-                          </p>
-                        </td>
-
-                        <td className="py-4 px-4 align-top">
-                          <div className="flex flex-wrap gap-1.5">
-                            {(award.alternative_sources || []).map((src) => (
-                              <span
-                                key={src}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium bg-slate-100 text-slate-700"
-                              >
-                                <span
-                                  className="w-1.5 h-1.5 rounded-full shrink-0"
-                                  style={{ backgroundColor: SOURCE_COLORS[src] || "#1A3E8A" }}
-                                />
-                                {src}
-                              </span>
-                            ))}
-                          </div>
-                        </td>
-
-                        <td className="py-4 px-4 align-top max-w-sm">
-                          <p className="text-xs font-semibold text-slate-800 line-clamp-1">
-                            {award.treatment_technology || "Tecnologia não especificada"}
-                          </p>
-                          <p className="text-xs text-slate-500 leading-relaxed mt-0.5 line-clamp-2">
-                            {(award.non_potable_uses || []).map(shortenUseLabel).join(" · ") ||
-                              "Sem usos especificados"}
-                          </p>
-                        </td>
-
-                        <td className="py-4 px-5 align-top text-right whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleSelectAward(award.id, true);
-                            }}
-                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold text-adasa-dark hover:bg-slate-100 transition-colors cursor-pointer"
-                          >
-                            <span>Detalhar</span>
-                            <ChevronRight size={14} />
-                          </button>
                         </td>
                       </tr>
-                    );
-                  })
+                      {group.items.map((award) => {
+                        const isSelected = activeAwardId === award.id;
+                        const catVis = getCategoryVisual(award.category);
+                        const coverImg = award.images?.[0];
+
+                        return (
+                          <tr
+                            key={award.id}
+                            onClick={() => handleSelectAward(award.id, true)}
+                            className={`transition-colors cursor-pointer ${
+                              isSelected ? "bg-indigo-50/40" : "hover:bg-slate-50/80"
+                            }`}
+                          >
+                            <td className="py-4 px-5 align-top max-w-md">
+                              <div className="flex items-start gap-3">
+                                {coverImg ? (
+                                  <img
+                                    src={coverImg.url}
+                                    alt={award.awardee_name}
+                                    className="w-12 h-12 rounded-xl object-cover border border-slate-200 shrink-0 bg-slate-100"
+                                  />
+                                ) : (
+                                  <span className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-adasa-dark text-white text-xs font-bold tabular-nums shrink-0">
+                                    {award.award_year || "—"}
+                                  </span>
+                                )}
+                                <div className="min-w-0">
+                                  <p className="text-sm font-semibold text-slate-900 leading-snug">
+                                    {award.awardee_name}
+                                  </p>
+                                  <p className="text-xs text-slate-500 mt-1">
+                                    {award.award_edition}
+                                    {award.images && award.images.length > 0
+                                      ? ` · ${award.images.length} fotos`
+                                      : ""}
+                                  </p>
+                                </div>
+                              </div>
+                            </td>
+
+                            <td className="py-4 px-4 align-top whitespace-nowrap">
+                              <span
+                                className={`inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-semibold border ${catVis.badgeClass}`}
+                              >
+                                {award.category}
+                              </span>
+                              <p className="text-xs text-slate-500 tabular-nums mt-1.5">
+                                Implantação: {formatImplementationDate(award.implementation_date)}
+                              </p>
+                            </td>
+
+                            <td className="py-4 px-4 align-top">
+                              <div className="flex flex-wrap gap-1.5">
+                                {(award.alternative_sources || []).map((src) => (
+                                  <span
+                                    key={src}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium bg-slate-100 text-slate-700"
+                                  >
+                                    <span
+                                      className="w-1.5 h-1.5 rounded-full shrink-0"
+                                      style={{ backgroundColor: SOURCE_COLORS[src] || "#1A3E8A" }}
+                                    />
+                                    {src}
+                                  </span>
+                                ))}
+                              </div>
+                            </td>
+
+                            <td className="py-4 px-4 align-top max-w-sm">
+                              <p className="text-xs font-semibold text-slate-800 line-clamp-1">
+                                {award.treatment_technology || "Tecnologia não especificada"}
+                              </p>
+                              <p className="text-xs text-slate-500 leading-relaxed mt-0.5 line-clamp-2">
+                                {(award.non_potable_uses || []).map(shortenUseLabel).join(" · ") ||
+                                  "Sem usos especificados"}
+                              </p>
+                            </td>
+
+                            <td className="py-4 px-5 align-top text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleSelectAward(award.id, true);
+                                }}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold text-adasa-dark hover:bg-slate-100 transition-colors cursor-pointer"
+                              >
+                                <span>Detalhar</span>
+                                <ChevronRight size={14} />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </React.Fragment>
+                  ))
                 )}
               </tbody>
             </table>
@@ -1201,9 +1244,9 @@ export function GuardiaoDashboardTab({
         </div>
       </section>
 
-      {/* 5. FICHA TÉCNICA INDIVIDUAL DO SISTEMA PREMIADO */}
-      {activeAward && (
-        <section ref={detailSectionRef} className="flex flex-col gap-3 scroll-mt-6">
+      {/* 5. FICHAS TÉCNICAS COMPLETAS DE TODOS OS SISTEMAS PREMIADOS */}
+      {filteredAwards.length > 0 && (
+        <section ref={detailSectionRef} className="flex flex-col gap-4 scroll-mt-6">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 px-1">
             <div>
               <p className="text-xs font-semibold text-adasa-dark">Fichas Técnicas dos Sistemas</p>
@@ -1211,207 +1254,189 @@ export function GuardiaoDashboardTab({
                 Detalhamento operacional, usos não potáveis e acervo fotográfico
               </h3>
             </div>
-            <p className="text-xs text-slate-500">
-              Selecione uma instituição abaixo para inspecionar seu sistema predial
+            <p className="text-xs text-slate-500 tabular-nums">
+              {filteredAwards.length}{" "}
+              {filteredAwards.length === 1 ? "ficha técnica listada" : "fichas técnicas listadas"}
             </p>
           </div>
 
-          {/* Seletor horizontal das instituições */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 custom-scrollbar">
-            {filteredAwards.map((item) => {
-              const isSelected = item.id === activeAward.id;
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => handleSelectAward(item.id, false)}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 border ${
-                    isSelected
-                      ? "bg-adasa-dark text-white border-adasa-dark shadow-sm"
-                      : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"
-                  }`}
-                >
-                  {item.award_year ? `${item.award_year} · ` : ""}
-                  {item.awardee_name}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Ficha Técnica Completa */}
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-            {/* Cabeçalho da Ficha */}
-            <div className="p-6 border-b border-slate-100 flex flex-col lg:flex-row lg:items-start justify-between gap-4">
-              <div className="space-y-1.5 max-w-4xl">
-                <p className="text-xs font-semibold text-adasa-dark">
-                  {activeAward.award_edition} · Categoria {activeAward.category} · Resolução ADASA nº 005/2022
-                </p>
-                <h4 className="text-lg md:text-xl font-bold text-slate-900 leading-snug">
-                  {activeAward.awardee_name}
-                </h4>
-              </div>
-              {canManageGuardiao && onOpenManageGuardiao && (
-                <button
-                  onClick={onOpenManageGuardiao}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer whitespace-nowrap shrink-0 self-start"
-                >
-                  <span>Editar no cadastro</span>
-                  <ArrowRight size={13} />
-                </button>
-              )}
-            </div>
-
-            {/* Faixa de Métricas da Ficha */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-slate-100 bg-slate-50/60 border-b border-slate-100">
-              <div className="p-4">
-                <p className="text-xs text-slate-500">Ano da Premiação</p>
-                <p className="text-sm font-bold text-adasa-dark tabular-nums mt-1">
-                  {activeAward.award_year || "—"}
-                </p>
-              </div>
-              <div className="p-4">
-                <p className="text-xs text-slate-500">Categoria</p>
-                <p className="text-sm font-bold text-slate-900 mt-1">{activeAward.category}</p>
-              </div>
-              <div className="p-4">
-                <p className="text-xs text-slate-500">Data de Implantação</p>
-                <p className="text-sm font-bold text-slate-900 tabular-nums mt-1">
-                  {formatImplementationDate(activeAward.implementation_date)}
-                </p>
-              </div>
-              <div className="p-4">
-                <p className="text-xs text-slate-500">Fontes Alternativas</p>
-                <p className="text-sm font-bold text-sky-700 mt-1">
-                  {(activeAward.alternative_sources || []).join(" + ") || "—"}
-                </p>
-              </div>
-              <div className="p-4 col-span-2 sm:col-span-1">
-                <p className="text-xs text-slate-500">Empresa Responsável</p>
-                {activeAward.company ? (
-                  <button
-                    type="button"
-                    onClick={() => setSelectedCompanyModal(activeAward.company)}
-                    className="text-sm font-bold text-adasa-dark hover:underline text-left mt-1 cursor-pointer"
-                  >
-                    {activeAward.company.name}
-                  </button>
-                ) : (
-                  <p className="text-sm font-semibold text-slate-500 mt-1">
-                    Gestão / Equipe própria
-                  </p>
-                )}
-              </div>
-            </div>
-
-            {/* Corpo da Ficha em 2 Colunas Balanceadas */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-100">
-              {/* Coluna Esquerda: Resumo + Tecnologia + Usos + Empresa */}
-              <div className="p-6 space-y-6">
-                <div className="space-y-2">
-                  <h5 className="text-sm font-bold text-slate-900">Resumo do Sistema</h5>
-                  <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-line">
-                    {activeAward.system_description || "Descrição técnica ainda não registrada."}
-                  </p>
+          <div className="flex flex-col gap-6">
+            {filteredAwards.map((award) => (
+              <div
+                key={award.id}
+                id={`guardiao-ficha-${award.id}`}
+                className={`bg-white rounded-2xl border shadow-sm overflow-hidden scroll-mt-6 transition-colors ${
+                  activeAwardId === award.id
+                    ? "border-adasa-mid/60 ring-1 ring-adasa-mid/15"
+                    : "border-slate-200"
+                }`}
+              >
+                {/* Cabeçalho da Ficha */}
+                <div className="p-6 border-b border-slate-100 flex flex-col lg:flex-row lg:items-start justify-between gap-4">
+                  <div className="space-y-1.5 max-w-4xl">
+                    <p className="text-xs font-semibold text-adasa-dark">
+                      {award.award_edition} · Categoria {award.category} · Resolução ADASA nº 005/2022
+                    </p>
+                    <h4 className="text-lg md:text-xl font-bold text-slate-900 leading-snug">
+                      {award.awardee_name}
+                    </h4>
+                  </div>
                 </div>
 
-                <div className="pt-5 border-t border-slate-100 space-y-2">
-                  <h5 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                    <Wrench size={15} className="text-adasa-dark" />
-                    Tecnologia de Tratamento
-                  </h5>
-                  <p className="text-sm text-slate-700 font-medium leading-relaxed">
-                    {activeAward.treatment_technology || "Não especificada."}
-                  </p>
-                </div>
-
-                <div className="pt-5 border-t border-slate-100 space-y-2.5">
-                  <h5 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                    <Droplets size={15} className="text-sky-700" />
-                    Usos Não Potáveis ({activeAward.non_potable_uses?.length || 0})
-                  </h5>
-                  <ul className="space-y-2">
-                    {(activeAward.non_potable_uses || []).map((useItem) => (
-                      <li
-                        key={useItem}
-                        className="flex items-start gap-2.5 text-sm text-slate-700"
-                      >
-                        <CheckCircle2
-                          size={15}
-                          className="text-emerald-600 shrink-0 mt-0.5"
-                        />
-                        <span>{useItem}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                {activeAward.company && (
-                  <div className="pt-5 border-t border-slate-100 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <h5 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                        <Building2 size={15} className="text-adasa-dark" />
-                        Empresa Responsável
-                      </h5>
+                {/* Faixa de Métricas da Ficha */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-slate-100 bg-slate-50/60 border-b border-slate-100">
+                  <div className="p-4">
+                    <p className="text-xs text-slate-500">Ano da Premiação</p>
+                    <p className="text-sm font-bold text-adasa-dark tabular-nums mt-1">
+                      {award.award_year || "—"}
+                    </p>
+                  </div>
+                  <div className="p-4">
+                    <p className="text-xs text-slate-500">Categoria</p>
+                    <p className="text-sm font-bold text-slate-900 mt-1">{award.category}</p>
+                  </div>
+                  <div className="p-4">
+                    <p className="text-xs text-slate-500">Data de Implantação</p>
+                    <p className="text-sm font-bold text-slate-900 tabular-nums mt-1">
+                      {formatImplementationDate(award.implementation_date)}
+                    </p>
+                  </div>
+                  <div className="p-4">
+                    <p className="text-xs text-slate-500">Fontes Alternativas</p>
+                    <p className="text-sm font-bold text-sky-700 mt-1">
+                      {(award.alternative_sources || []).join(" + ") || "—"}
+                    </p>
+                  </div>
+                  <div className="p-4 col-span-2 sm:col-span-1">
+                    <p className="text-xs text-slate-500">Empresa Responsável</p>
+                    {award.company ? (
                       <button
                         type="button"
-                        onClick={() => setSelectedCompanyModal(activeAward.company)}
-                        className="text-xs font-semibold text-adasa-dark hover:underline cursor-pointer"
+                        onClick={() => setSelectedCompanyModal(award.company)}
+                        className="text-sm font-bold text-adasa-dark hover:underline text-left mt-1 cursor-pointer"
                       >
-                        Ver detalhes
+                        {award.company.name}
                       </button>
-                    </div>
-                    <p className="text-sm font-semibold text-slate-900">
-                      {activeAward.company.name}
-                    </p>
-                    {activeAward.company.description && (
-                      <p className="text-xs text-slate-600 leading-relaxed">
-                        {activeAward.company.description}
+                    ) : (
+                      <p className="text-sm font-semibold text-slate-500 mt-1">
+                        Gestão / Equipe própria
                       </p>
                     )}
                   </div>
-                )}
-              </div>
-
-              {/* Coluna Direita: Principais Componentes do Sistema (Galeria Fotográfica) */}
-              <div className="p-6 space-y-4">
-                <div className="flex items-center justify-between gap-2">
-                  <h5 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                    <ImageIcon size={15} className="text-adasa-dark" />
-                    Principais Componentes do Sistema ({activeAward.images?.length || 0})
-                  </h5>
-                  <span className="text-xs text-slate-400">Clique na foto para ampliar</span>
                 </div>
 
-                {!activeAward.images || activeAward.images.length === 0 ? (
-                  <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-10 text-center text-xs text-slate-400">
-                    Nenhuma imagem cadastrada para este sistema.
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {activeAward.images.map((img, idx) => (
-                      <button
-                        key={img.id}
-                        type="button"
-                        onClick={() => openLightbox(activeAward, idx)}
-                        className="group text-left rounded-xl overflow-hidden border border-slate-200 bg-slate-50 hover:border-adasa-mid transition-all cursor-pointer flex flex-col"
-                      >
-                        <div className="aspect-[4/3] w-full overflow-hidden bg-slate-100">
-                          <img
-                            src={img.url}
-                            alt={img.caption || img.file_name}
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                          />
+                {/* Corpo da Ficha em 2 Colunas Balanceadas */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-100">
+                  {/* Coluna Esquerda: Resumo + Tecnologia + Usos + Empresa */}
+                  <div className="p-6 space-y-6">
+                    <div className="space-y-2">
+                      <h5 className="text-sm font-bold text-slate-900">Resumo do Sistema</h5>
+                      <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-line">
+                        {award.system_description || "Descrição técnica ainda não registrada."}
+                      </p>
+                    </div>
+
+                    <div className="pt-5 border-t border-slate-100 space-y-2">
+                      <h5 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                        <Wrench size={15} className="text-adasa-dark" />
+                        Tecnologia de Tratamento
+                      </h5>
+                      <p className="text-sm text-slate-700 font-medium leading-relaxed">
+                        {award.treatment_technology || "Não especificada."}
+                      </p>
+                    </div>
+
+                    <div className="pt-5 border-t border-slate-100 space-y-2.5">
+                      <h5 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                        <Droplets size={15} className="text-sky-700" />
+                        Usos Não Potáveis ({award.non_potable_uses?.length || 0})
+                      </h5>
+                      <ul className="space-y-2">
+                        {(award.non_potable_uses || []).map((useItem) => (
+                          <li
+                            key={useItem}
+                            className="flex items-start gap-2.5 text-sm text-slate-700"
+                          >
+                            <CheckCircle2
+                              size={15}
+                              className="text-emerald-600 shrink-0 mt-0.5"
+                            />
+                            <span>{useItem}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    {award.company && (
+                      <div className="pt-5 border-t border-slate-100 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <h5 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                            <Building2 size={15} className="text-adasa-dark" />
+                            Empresa Responsável
+                          </h5>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedCompanyModal(award.company)}
+                            className="text-xs font-semibold text-adasa-dark hover:underline cursor-pointer"
+                          >
+                            Ver detalhes
+                          </button>
                         </div>
-                        <div className="px-3 py-2 bg-white border-t border-slate-100">
-                          <p className="text-xs font-semibold text-slate-700 line-clamp-1">
-                            {img.caption || img.file_name}
+                        <p className="text-sm font-semibold text-slate-900">
+                          {award.company.name}
+                        </p>
+                        {award.company.description && (
+                          <p className="text-xs text-slate-600 leading-relaxed">
+                            {award.company.description}
                           </p>
-                        </div>
-                      </button>
-                    ))}
+                        )}
+                      </div>
+                    )}
                   </div>
-                )}
+
+                  {/* Coluna Direita: Principais Componentes do Sistema (Galeria Fotográfica) */}
+                  <div className="p-6 space-y-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <h5 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                        <ImageIcon size={15} className="text-adasa-dark" />
+                        Principais Componentes do Sistema ({award.images?.length || 0})
+                      </h5>
+                      <span className="text-xs text-slate-400">Clique na foto para ampliar</span>
+                    </div>
+
+                    {!award.images || award.images.length === 0 ? (
+                      <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-10 text-center text-xs text-slate-400">
+                        Nenhuma imagem cadastrada para este sistema.
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {award.images.map((img, idx) => (
+                          <button
+                            key={img.id}
+                            type="button"
+                            onClick={() => openLightbox(award, idx)}
+                            className="group text-left rounded-xl overflow-hidden border border-slate-200 bg-slate-50 hover:border-adasa-mid transition-all cursor-pointer flex flex-col"
+                          >
+                            <div className="aspect-[4/3] w-full overflow-hidden bg-slate-100">
+                              <img
+                                src={img.url}
+                                alt={img.caption || img.file_name}
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                              />
+                            </div>
+                            <div className="px-3 py-2 bg-white border-t border-slate-100">
+                              <p className="text-xs font-semibold text-slate-700 line-clamp-1">
+                                {img.caption || img.file_name}
+                              </p>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
               </div>
-            </div>
+            ))}
           </div>
         </section>
       )}
