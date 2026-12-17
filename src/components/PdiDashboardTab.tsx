@@ -271,15 +271,15 @@ function PdiDocumentCoverThumb({
   const effectiveFormat = coverFormat || detectedFormat || "retrato";
   const isLandscape = effectiveFormat === "paisagem";
   const sizeClass = isLandscape
-    ? "w-44 h-[100px] sm:w-48 sm:h-[108px]"
-    : "w-24 h-[128px] sm:w-28 sm:h-[148px]";
+    ? "w-full max-w-[384px] aspect-video sm:w-[320px] sm:h-[180px] sm:aspect-auto lg:w-[384px] lg:h-[216px]"
+    : "w-44 h-[234px] sm:w-52 sm:h-[276px] lg:w-56 lg:h-[296px]";
 
   return (
     <button
       type="button"
       onClick={() => onPreview(coverUrl!, title)}
       title="Clique para ampliar a imagem da capa"
-      className={`${sizeClass} relative shrink-0 rounded-xl overflow-hidden border border-slate-200 bg-slate-100 shadow-sm group cursor-pointer focus:outline-none focus:ring-2 focus:ring-adasa-dark/40`}
+      className={`${sizeClass} relative shrink-0 rounded-2xl overflow-hidden border border-slate-200 bg-slate-100 shadow-md group cursor-pointer focus:outline-none focus:ring-2 focus:ring-adasa-dark/40`}
     >
       <img
         src={coverUrl}
@@ -297,12 +297,12 @@ function PdiDocumentCoverThumb({
         }}
       />
       <div className="absolute inset-0 bg-slate-950/0 group-hover:bg-slate-950/25 transition-all flex items-center justify-center opacity-0 group-hover:opacity-100">
-        <div className="px-2 py-1 rounded-full bg-white/95 shadow-md text-slate-800 transform scale-90 group-hover:scale-100 transition-transform inline-flex items-center gap-1 text-[10px] font-black">
-          <ZoomIn size={13} className="text-adasa-dark" />
+        <div className="px-3 py-1.5 rounded-full bg-white/95 shadow-md text-slate-800 transform scale-90 group-hover:scale-100 transition-transform inline-flex items-center gap-1.5 text-xs font-black">
+          <ZoomIn size={15} className="text-adasa-dark" />
           <span>Ver Capa</span>
         </div>
       </div>
-      <div className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/65 backdrop-blur-xs text-white text-[9px] font-bold font-mono tracking-tight">
+      <div className="absolute bottom-2 right-2 px-2 py-0.5 rounded-md bg-black/65 backdrop-blur-xs text-white text-[10px] font-bold font-mono tracking-tight">
         {isLandscape ? "Paisagem 16:9" : "Retrato 3:4"}
       </div>
     </button>
@@ -1047,6 +1047,109 @@ export function PdiDashboardTab({
             </section>
           )}
 
+      {/* VÍDEO INSTITUCIONAL DO PROGRAMA PDI */}
+      {institutionalVideo && (() => {
+        const videoEmbed = resolveInstitutionalVideoEmbed(
+          institutionalVideo.source_type,
+          institutionalVideo.url
+        );
+        if (!videoEmbed) return null;
+        const hasExternalLink =
+          institutionalVideo.source_type === "link" && isSafeUrl(institutionalVideo.external_url);
+
+        return (
+          <section className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Video size={16} className="text-adasa-dark shrink-0" />
+                <h3 className="text-sm font-bold text-slate-900 tracking-tight truncate">
+                  Vídeo Institucional
+                </h3>
+              </div>
+              {hasExternalLink && institutionalVideo.external_url && (
+                <a
+                  href={institutionalVideo.external_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-indigo-50 hover:border-indigo-200 text-xs font-bold text-adasa-dark transition-colors self-start sm:self-center shrink-0"
+                >
+                  <ExternalLink size={12} />
+                  Abrir vídeo
+                </a>
+              )}
+            </div>
+
+            <div className="p-5 sm:p-6 flex flex-col gap-5">
+              <div className="flex flex-col space-y-2">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-adasa-mid">
+                  Apresentação do Programa
+                </p>
+                <h4 className="text-lg sm:text-xl font-bold text-slate-900 leading-snug tracking-tight">
+                  {institutionalVideo.title || "Programa PDI Adasa/Caesb"}
+                </h4>
+                <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-line">
+                  {institutionalVideo.description?.trim() ||
+                    "Conheça os objetivos, os resultados esperados e o impacto dos projetos do Programa de Pesquisa, Desenvolvimento e Inovação (PDI) Adasa/Caesb para o saneamento básico no Distrito Federal."}
+                </p>
+                {hasExternalLink && institutionalVideo.external_url && (
+                  <div className="pt-1">
+                    <a
+                      href={institutionalVideo.external_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 text-xs font-bold text-adasa-dark hover:text-indigo-700 hover:underline"
+                    >
+                      <ExternalLink size={13} />
+                      Assistir na plataforma de origem
+                    </a>
+                  </div>
+                )}
+              </div>
+
+              <div className="w-full">
+                {videoEmbed.kind === "iframe" ? (
+                  <div className="w-full aspect-video rounded-xl overflow-hidden bg-slate-950 border border-slate-200 shadow-sm">
+                    <iframe
+                      src={videoEmbed.src}
+                      title={institutionalVideo.title || "Vídeo Institucional do Programa PDI"}
+                      className="w-full h-full border-0"
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                      allowFullScreen
+                    />
+                  </div>
+                ) : videoEmbed.kind === "native" ? (
+                  <div className="w-full aspect-video rounded-xl overflow-hidden bg-slate-950 border border-slate-200 shadow-sm">
+                    <video
+                      src={videoEmbed.src}
+                      controls
+                      playsInline
+                      preload="metadata"
+                      className="w-full h-full object-contain"
+                    />
+                  </div>
+                ) : (
+                  <div className="w-full aspect-video rounded-xl bg-adasa-dark text-white flex flex-col items-center justify-center p-6 text-center gap-3 border border-slate-800">
+                    <Video size={36} className="text-adasa-light" />
+                    <p className="text-sm font-bold">
+                      {institutionalVideo.title || "Vídeo Institucional do Programa PDI"}
+                    </p>
+                    <a
+                      href={videoEmbed.src}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white text-adasa-dark text-xs font-bold hover:bg-slate-100 transition-colors"
+                    >
+                      <ExternalLink size={14} />
+                      Assistir Vídeo Institucional
+                    </a>
+                  </div>
+                )}
+              </div>
+            </div>
+          </section>
+        );
+      })()}
+
       {/* APRESENTAÇÃO DO PROGRAMA PDI (SOBRE O PROGRAMA & LINHAS DE PESQUISA) */}
       {presentation && (() => {
         const aboutParagraphs = parsePresentationParagraphs(presentation.about_program);
@@ -1176,109 +1279,6 @@ export function PdiDashboardTab({
                   )}
                 </div>
               )}
-            </div>
-          </section>
-        );
-      })()}
-
-      {/* VÍDEO INSTITUCIONAL DO PROGRAMA PDI */}
-      {institutionalVideo && (() => {
-        const videoEmbed = resolveInstitutionalVideoEmbed(
-          institutionalVideo.source_type,
-          institutionalVideo.url
-        );
-        if (!videoEmbed) return null;
-        const hasExternalLink =
-          institutionalVideo.source_type === "link" && isSafeUrl(institutionalVideo.external_url);
-
-        return (
-          <section className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
-                <Video size={16} className="text-adasa-dark shrink-0" />
-                <h3 className="text-sm font-bold text-slate-900 tracking-tight truncate">
-                  Vídeo Institucional
-                </h3>
-              </div>
-              {hasExternalLink && institutionalVideo.external_url && (
-                <a
-                  href={institutionalVideo.external_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-indigo-50 hover:border-indigo-200 text-xs font-bold text-adasa-dark transition-colors self-start sm:self-center shrink-0"
-                >
-                  <ExternalLink size={12} />
-                  Abrir vídeo
-                </a>
-              )}
-            </div>
-
-            <div className="p-5 grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
-              <div className="lg:col-span-7">
-                {videoEmbed.kind === "iframe" ? (
-                  <div className="w-full aspect-video rounded-xl overflow-hidden bg-slate-950 border border-slate-200 shadow-sm">
-                    <iframe
-                      src={videoEmbed.src}
-                      title={institutionalVideo.title || "Vídeo Institucional do Programa PDI"}
-                      className="w-full h-full border-0"
-                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                      allowFullScreen
-                    />
-                  </div>
-                ) : videoEmbed.kind === "native" ? (
-                  <div className="w-full aspect-video rounded-xl overflow-hidden bg-slate-950 border border-slate-200 shadow-sm">
-                    <video
-                      src={videoEmbed.src}
-                      controls
-                      playsInline
-                      preload="metadata"
-                      className="w-full h-full object-contain"
-                    />
-                  </div>
-                ) : (
-                  <div className="w-full aspect-video rounded-xl bg-adasa-dark text-white flex flex-col items-center justify-center p-6 text-center gap-3 border border-slate-800">
-                    <Video size={36} className="text-adasa-light" />
-                    <p className="text-sm font-bold">
-                      {institutionalVideo.title || "Vídeo Institucional do Programa PDI"}
-                    </p>
-                    <a
-                      href={videoEmbed.src}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white text-adasa-dark text-xs font-bold hover:bg-slate-100 transition-colors"
-                    >
-                      <ExternalLink size={14} />
-                      Assistir Vídeo Institucional
-                    </a>
-                  </div>
-                )}
-              </div>
-
-              <div className="lg:col-span-5 flex flex-col justify-center space-y-3">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-adasa-mid">
-                  Apresentação do Programa
-                </p>
-                <h4 className="text-lg font-bold text-slate-900 leading-snug tracking-tight">
-                  {institutionalVideo.title || "Programa PDI Adasa/Caesb"}
-                </h4>
-                <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-line">
-                  {institutionalVideo.description?.trim() ||
-                    "Conheça os objetivos, os resultados esperados e o impacto dos projetos do Programa de Pesquisa, Desenvolvimento e Inovação (PDI) Adasa/Caesb para o saneamento básico no Distrito Federal."}
-                </p>
-                {hasExternalLink && institutionalVideo.external_url && (
-                  <div className="pt-1">
-                    <a
-                      href={institutionalVideo.external_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 text-xs font-bold text-adasa-dark hover:text-indigo-700 hover:underline"
-                    >
-                      <ExternalLink size={13} />
-                      Assistir na plataforma de origem
-                    </a>
-                  </div>
-                )}
-              </div>
             </div>
           </section>
         );
@@ -2797,10 +2797,10 @@ export function PdiDashboardTab({
           return (
             <div
               key={doc.id}
-              className="px-5 py-4 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:bg-slate-50/70 transition-colors"
+              className="px-5 py-5 flex flex-col lg:flex-row lg:items-center justify-between gap-5 hover:bg-slate-50/70 transition-colors"
             >
-              <div className="flex items-start gap-3.5 sm:gap-4 min-w-0 flex-1">
-                <div className="hidden sm:flex flex-col items-end justify-center w-24 shrink-0 pt-0.5 text-right">
+              <div className="flex items-start gap-4 sm:gap-5 min-w-0 flex-1">
+                <div className="hidden sm:flex flex-col items-end justify-center w-24 shrink-0 pt-1 text-right">
                   <span className="text-xs font-bold text-slate-800 tabular-nums">
                     {dateText}
                   </span>
@@ -2809,7 +2809,7 @@ export function PdiDashboardTab({
                   </span>
                 </div>
 
-                <div className="flex flex-col sm:flex-row items-start gap-3.5 min-w-0 flex-1">
+                <div className="flex flex-col sm:flex-row items-start gap-4 sm:gap-5 min-w-0 flex-1">
                   <PdiDocumentCoverThumb
                     coverUrl={doc.cover_image}
                     coverFormat={doc.cover_format}
@@ -2826,7 +2826,7 @@ export function PdiDashboardTab({
                     onPreview={(url, title) => setLightboxImage({ url, title })}
                   />
 
-                  <div className="min-w-0 space-y-1.5 flex-1">
+                  <div className="min-w-0 space-y-2 flex-1 pt-0.5">
                   <div className="flex items-center gap-2 sm:hidden text-[11px] font-semibold text-slate-500 tabular-nums">
                     <Calendar size={12} className="text-adasa-dark" />
                     <span>
@@ -2851,25 +2851,25 @@ export function PdiDashboardTab({
                       href={href}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-sm font-bold text-slate-900 hover:text-adasa-dark hover:underline inline-flex items-center gap-1.5 break-words"
+                      className="text-base font-bold text-slate-900 hover:text-adasa-dark hover:underline inline-flex items-center gap-1.5 break-words leading-snug"
                     >
                       <span>{primaryTitle}</span>
-                      <ExternalLink size={12} className="opacity-70 shrink-0" />
+                      <ExternalLink size={13} className="opacity-70 shrink-0" />
                     </a>
                   ) : (
-                    <p className="text-sm font-bold text-slate-900 break-words">
+                    <p className="text-base font-bold text-slate-900 break-words leading-snug">
                       {primaryTitle}
                     </p>
                   )}
 
                   {docTitle && docDesc && (
-                    <p className="text-xs text-slate-600 leading-relaxed whitespace-pre-line">
+                    <p className="text-xs sm:text-sm text-slate-600 leading-relaxed whitespace-pre-line">
                       {docDesc}
                     </p>
                   )}
 
                   {metaParts.length > 0 && (
-                    <p className="text-xs text-slate-500 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                    <p className="text-xs text-slate-500 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 pt-0.5">
                       {metaParts.map((part, idx) => (
                         <React.Fragment key={`${doc.id}-meta-${idx}`}>
                           {idx > 0 && (
@@ -2886,7 +2886,7 @@ export function PdiDashboardTab({
                 </div>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0 self-end md:self-center">
+              <div className="flex items-center gap-2 shrink-0 self-end lg:self-center">
                 {safeHref && (
                   <a
                     href={href}
