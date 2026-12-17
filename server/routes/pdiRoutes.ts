@@ -4,6 +4,7 @@ import path from "path";
 import type { Pool, PoolClient } from "pg";
 
 const ALLOWED_IMAGE_EXT = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp"]);
+const ALLOWED_VIDEO_EXT = new Set([".mp4", ".webm", ".mov", ".ogg"]);
 const ALLOWED_DOC_EXT = new Set([
   ".pdf",
   ".xls",
@@ -48,10 +49,54 @@ function sanitizeFileName(raw: string): string {
   return base.replace(/[\r\n\0<>:"/\\|?*]+/g, "_").trim().slice(0, 240) || "arquivo";
 }
 
+function buildDocumentFileNameFromTitle(
+  title: string,
+  originalFileName: string,
+  keepExtension = true
+): string {
+  const cleanOriginal = sanitizeFileName(originalFileName);
+  const rawExt = keepExtension ? path.extname(cleanOriginal).toLowerCase() : "";
+  const safeExt = /^\.[a-z0-9]{1,10}$/.test(rawExt) ? rawExt : "";
+  const slug = String(title || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-zA-Z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 180);
+  if (!slug) return cleanOriginal;
+  return `${slug}${safeExt}`;
+}
+
 function parseOptionalInt(val: unknown): number | null {
   if (val === null || val === undefined || val === "") return null;
   const num = Number.parseInt(String(val), 10);
   return Number.isFinite(num) ? num : null;
+}
+
+function parseOptionalIsoDate(val: unknown): string | null {
+  const s = String(val ?? "").trim().slice(0, 10);
+  if (!s) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+  const [y, m, d] = s.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) {
+    return null;
+  }
+  return s;
+}
+
+function sanitizeCoverImage(raw: unknown): string {
+  const val = String(raw ?? "").trim();
+  if (!val) return "";
+  if (/^data:image\/(?:png|jpeg|jpg|gif|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(val)) {
+    return val.length <= 5 * 1024 * 1024 ? val : "";
+  }
+  if (isSafeHttpUrl(val) && val.length <= 2000) return val;
+  return "";
+}
+
+function sanitizeCoverFormat(raw: unknown): "retrato" | "paisagem" {
+  return String(raw ?? "").trim().toLowerCase() === "paisagem" ? "paisagem" : "retrato";
 }
 
 function parseNonNegativeNumber(val: unknown): number {
@@ -85,6 +130,53 @@ export async function ensurePdiTables(client: PoolClient): Promise<void> {
       notes TEXT DEFAULT '',
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+
+    CREATE TABLE IF NOT EXISTS re_pdi_institutional_video (
+      id INTEGER PRIMARY KEY DEFAULT 1,
+      title VARCHAR(255) NOT NULL DEFAULT '',
+      description TEXT DEFAULT '',
+      source_type VARCHAR(20) NOT NULL DEFAULT 'link',
+      external_url TEXT DEFAULT '',
+      file_name VARCHAR(300) DEFAULT '',
+      mime_type VARCHAR(150) DEFAULT '',
+      file_size BIGINT NOT NULL DEFAULT 0,
+      file_data BYTEA,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS re_pdi_presentation (
+      id INTEGER PRIMARY KEY DEFAULT 1,
+      about_program TEXT NOT NULL DEFAULT '',
+      research_lines TEXT NOT NULL DEFAULT '',
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    CREATE TABLE IF NOT EXISTS re_pdi_events (
+      id SERIAL PRIMARY KEY,
+      name VARCHAR(300) NOT NULL,
+      location VARCHAR(300) NOT NULL DEFAULT '',
+      description TEXT NOT NULL DEFAULT '',
+      start_date DATE NOT NULL,
+      end_date DATE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    ALTER TABLE re_pdi_events ADD COLUMN IF NOT EXISTS location VARCHAR(300) NOT NULL DEFAULT '';
+
+    CREATE TABLE IF NOT EXISTS re_pdi_event_images (
+      id SERIAL PRIMARY KEY,
+      event_id INTEGER NOT NULL REFERENCES re_pdi_events(id) ON DELETE CASCADE,
+      file_name VARCHAR(300) NOT NULL,
+      mime_type VARCHAR(150) NOT NULL DEFAULT 'image/jpeg',
+      file_size BIGINT NOT NULL DEFAULT 0,
+      file_data BYTEA NOT NULL,
+      caption VARCHAR(500) DEFAULT '',
+      is_cover BOOLEAN NOT NULL DEFAULT FALSE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+
+    ALTER TABLE re_pdi_event_images ADD COLUMN IF NOT EXISTS is_cover BOOLEAN NOT NULL DEFAULT FALSE;
 
     CREATE TABLE IF NOT EXISTS re_pdi_partners (
       id SERIAL PRIMARY KEY,
@@ -130,7 +222,7 @@ export async function ensurePdiTables(client: PoolClient): Promise<void> {
 
     CREATE TABLE IF NOT EXISTS re_pdi_media (
       id SERIAL PRIMARY KEY,
-      project_id INTEGER NOT NULL REFERENCES re_pdi_projects(id) ON DELETE CASCADE,
+      project_id INTEGER REFERENCES re_pdi_projects(id) ON DELETE CASCADE,
       media_type VARCHAR(30) NOT NULL DEFAULT 'document',
       file_name VARCHAR(300) NOT NULL,
       mime_type VARCHAR(150) DEFAULT '',
@@ -138,6 +230,10 @@ export async function ensurePdiTables(client: PoolClient): Promise<void> {
       file_category VARCHAR(50) DEFAULT 'other',
       external_url TEXT,
       caption TEXT DEFAULT '',
+      title TEXT NOT NULL DEFAULT '',
+      document_type VARCHAR(100) NOT NULL DEFAULT '',
+      description TEXT NOT NULL DEFAULT '',
+      publication_date DATE,
       file_data BYTEA,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
@@ -146,9 +242,25 @@ export async function ensurePdiTables(client: PoolClient): Promise<void> {
     ALTER TABLE re_pdi_media ADD COLUMN IF NOT EXISTS caption TEXT DEFAULT '';
     ALTER TABLE re_pdi_media ADD COLUMN IF NOT EXISTS file_category VARCHAR(50) DEFAULT 'other';
     ALTER TABLE re_pdi_media ADD COLUMN IF NOT EXISTS file_data BYTEA;
+    ALTER TABLE re_pdi_media ADD COLUMN IF NOT EXISTS title TEXT NOT NULL DEFAULT '';
+    ALTER TABLE re_pdi_media ADD COLUMN IF NOT EXISTS document_type VARCHAR(100) NOT NULL DEFAULT '';
+    ALTER TABLE re_pdi_media ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT '';
+    ALTER TABLE re_pdi_media ADD COLUMN IF NOT EXISTS publication_date DATE;
+    ALTER TABLE re_pdi_media ADD COLUMN IF NOT EXISTS cover_image TEXT DEFAULT '';
+    ALTER TABLE re_pdi_media ADD COLUMN IF NOT EXISTS cover_format VARCHAR(20) NOT NULL DEFAULT 'retrato';
+    ALTER TABLE re_pdi_media ALTER COLUMN project_id DROP NOT NULL;
+
+    CREATE TABLE IF NOT EXISTS re_pdi_upload_chunks (
+      upload_id VARCHAR(80) NOT NULL,
+      chunk_index INTEGER NOT NULL,
+      chunk_data BYTEA NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (upload_id, chunk_index)
+    );
 
     CREATE INDEX IF NOT EXISTS idx_re_pdi_projects_cycle ON re_pdi_projects(cycle);
     CREATE INDEX IF NOT EXISTS idx_re_pdi_media_project_id ON re_pdi_media(project_id);
+    CREATE INDEX IF NOT EXISTS idx_re_pdi_upload_chunks_created_at ON re_pdi_upload_chunks(created_at);
   `);
 }
 
@@ -225,6 +337,59 @@ function formatProgramResolutionRow(row: any) {
   };
 }
 
+const INSTITUTIONAL_VIDEO_SELECT_SQL = `
+  SELECT id,
+         COALESCE(title, '') AS title,
+         COALESCE(description, '') AS description,
+         COALESCE(source_type, 'link') AS source_type,
+         COALESCE(external_url, '') AS external_url,
+         COALESCE(file_name, '') AS file_name,
+         COALESCE(mime_type, '') AS mime_type,
+         COALESCE(file_size, 0) AS file_size,
+         (file_data IS NOT NULL) AS has_file,
+         updated_at
+  FROM re_pdi_institutional_video
+  WHERE id = 1
+`;
+
+function formatInstitutionalVideoRow(row: any) {
+  if (!row) return null;
+  const sourceType = row.source_type === "upload" ? "upload" : "link";
+  const externalUrl = String(row.external_url || "").trim();
+  const hasFile = Boolean(row.has_file);
+  if (sourceType === "link" && !externalUrl) return null;
+  if (sourceType === "upload" && !hasFile) return null;
+  const cacheBust = row.updated_at ? new Date(row.updated_at).getTime() : Date.now();
+  return {
+    id: Number(row.id || 1),
+    title: String(row.title || "").trim(),
+    description: String(row.description || "").trim(),
+    source_type: sourceType as "link" | "upload",
+    external_url: sourceType === "link" ? externalUrl : null,
+    file_name: String(row.file_name || "").trim(),
+    mime_type: String(row.mime_type || "").trim(),
+    file_size: Number(row.file_size || 0),
+    url:
+      sourceType === "upload"
+        ? `/api/reg/pdi/institutional-video/stream?v=${cacheBust}`
+        : externalUrl,
+    updated_at: row.updated_at,
+  };
+}
+
+function formatPresentationRow(row: any) {
+  if (!row) return null;
+  const aboutProgram = String(row.about_program || "").trim();
+  const researchLines = String(row.research_lines || "").trim();
+  if (!aboutProgram && !researchLines) return null;
+  return {
+    id: Number(row.id || 1),
+    about_program: aboutProgram,
+    research_lines: researchLines,
+    updated_at: row.updated_at,
+  };
+}
+
 async function fetchHydratedProjects(pool: Pool, singleId?: number) {
   const projQuery = singleId
     ? await pool.query("SELECT * FROM re_pdi_projects WHERE id = $1", [singleId])
@@ -245,7 +410,14 @@ async function fetchHydratedProjects(pool: Pool, singleId?: number) {
     ),
     pool.query(
       `SELECT id, project_id, media_type, file_name, mime_type, file_size,
-              file_category, external_url, caption, created_at
+              file_category, external_url, caption,
+              COALESCE(title, '') AS title,
+              COALESCE(document_type, '') AS document_type,
+              COALESCE(description, '') AS description,
+              CASE WHEN publication_date IS NOT NULL THEN TO_CHAR(publication_date, 'YYYY-MM-DD') ELSE NULL END AS publication_date,
+              COALESCE(cover_image, '') AS cover_image,
+              COALESCE(NULLIF(cover_format, ''), 'retrato') AS cover_format,
+              created_at
        FROM re_pdi_media
        WHERE project_id = ANY($1::int[])
        ORDER BY id ASC`,
@@ -302,6 +474,12 @@ async function fetchHydratedProjects(pool: Pool, singleId?: number) {
       external_url: row.external_url || null,
       url: row.external_url || `/api/reg/pdi/media/${row.id}`,
       caption: row.caption || "",
+      title: row.title || "",
+      document_type: row.document_type || "",
+      description: row.description || "",
+      publication_date: row.publication_date || null,
+      cover_image: row.cover_image || "",
+      cover_format: row.cover_format === "paisagem" ? "paisagem" : "retrato",
       created_at: row.created_at,
     };
     if (item.media_type === "image") {
@@ -398,21 +576,24 @@ export function createPdiRouter(getDbPool: () => Pool): express.Router {
     }
   });
 
+  const MAX_PDI_MEDIA_BYTES = 30 * 1024 * 1024;
   const mediaUpload = multer({
     storage: multer.memoryStorage(),
-    limits: { fileSize: 25 * 1024 * 1024, files: 20 },
+    limits: { fileSize: MAX_PDI_MEDIA_BYTES, fieldSize: 6 * 1024 * 1024, files: 20 },
   });
 
-  // Options (Cycles + Partners + Program Resolutions)
+  // Options (Cycles + Partners + Program Resolutions + Institutional Video + Presentation)
   router.get("/options", async (_req, res) => {
     try {
       const pool = getDbPool();
-      const [cyclesRes, partnersRes, programRes] = await Promise.all([
+      const [cyclesRes, partnersRes, programRes, videoRes, presentationRes] = await Promise.all([
         pool.query(`${CYCLE_SELECT_SQL} ORDER BY c.id ASC`),
         pool.query("SELECT id, name FROM re_pdi_partners ORDER BY name ASC"),
         pool.query(
           `${PROGRAM_RESOLUTION_SELECT_SQL} ORDER BY r.ano ASC NULLS LAST, r.numero ASC NULLS LAST, pr.id ASC`
         ),
+        pool.query(INSTITUTIONAL_VIDEO_SELECT_SQL),
+        pool.query("SELECT id, about_program, research_lines, updated_at FROM re_pdi_presentation WHERE id = 1"),
       ]);
       res.json({
         success: true,
@@ -425,6 +606,8 @@ export function createPdiRouter(getDbPool: () => Pool): express.Router {
           program_resolutions: programRes.rows
             .map(formatProgramResolutionRow)
             .filter(Boolean),
+          institutional_video: formatInstitutionalVideoRow(videoRes.rows[0]),
+          presentation: formatPresentationRow(presentationRes.rows[0]),
         },
       });
     } catch (error: any) {
@@ -672,6 +855,246 @@ export function createPdiRouter(getDbPool: () => Pool): express.Router {
         success: false,
         error: "Erro ao remover vínculo da resolução do Programa PDI.",
       });
+    }
+  });
+
+  // Institutional Video (Vídeo Institucional de apresentação do Programa PDI)
+  router.get("/institutional-video", async (_req, res) => {
+    try {
+      const pool = getDbPool();
+      const result = await pool.query(INSTITUTIONAL_VIDEO_SELECT_SQL);
+      res.json({
+        success: true,
+        data: formatInstitutionalVideoRow(result.rows[0]),
+      });
+    } catch (error: any) {
+      console.error("Erro ao carregar vídeo institucional PDI:", error);
+      res.status(500).json({
+        success: false,
+        error: "Erro ao carregar o vídeo institucional do Programa PDI.",
+      });
+    }
+  });
+
+  router.put("/institutional-video", async (req, res) => {
+    try {
+      const title = String(req.body?.title || "").trim().slice(0, 255);
+      const description = String(req.body?.description || "").trim().slice(0, 2000);
+      const keepExistingUpload = Boolean(req.body?.keep_existing_upload);
+      const pool = getDbPool();
+
+      if (keepExistingUpload) {
+        const existing = await pool.query(
+          "SELECT id FROM re_pdi_institutional_video WHERE id = 1 AND source_type = 'upload' AND file_data IS NOT NULL"
+        );
+        if (existing.rows.length === 0) {
+          return res.status(400).json({
+            success: false,
+            error: "Nenhum arquivo de vídeo enviado encontrado. Selecione um arquivo ou informe um link.",
+          });
+        }
+        await pool.query(
+          `UPDATE re_pdi_institutional_video
+           SET title = $1, description = $2, updated_at = NOW()
+           WHERE id = 1`,
+          [title, description]
+        );
+      } else {
+        const externalUrl = String(req.body?.external_url || "").trim();
+        if (!isSafeHttpUrl(externalUrl)) {
+          return res.status(400).json({
+            success: false,
+            error: "Informe uma URL de vídeo válida iniciada por http:// ou https://.",
+          });
+        }
+        await pool.query(
+          `INSERT INTO re_pdi_institutional_video (
+            id, title, description, source_type, external_url,
+            file_name, mime_type, file_size, file_data, updated_at
+          ) VALUES (1, $1, $2, 'link', $3, '', '', 0, NULL, NOW())
+          ON CONFLICT (id) DO UPDATE SET
+            title = EXCLUDED.title,
+            description = EXCLUDED.description,
+            source_type = 'link',
+            external_url = EXCLUDED.external_url,
+            file_name = '',
+            mime_type = '',
+            file_size = 0,
+            file_data = NULL,
+            updated_at = NOW()`,
+          [title, description, externalUrl]
+        );
+      }
+
+      const hydrated = await pool.query(INSTITUTIONAL_VIDEO_SELECT_SQL);
+      res.json({
+        success: true,
+        data: formatInstitutionalVideoRow(hydrated.rows[0]),
+      });
+    } catch (error: any) {
+      console.error("Erro ao salvar vídeo institucional PDI:", error);
+      res.status(500).json({
+        success: false,
+        error: "Erro ao salvar o vídeo institucional do Programa PDI.",
+      });
+    }
+  });
+
+  router.post("/institutional-video/upload", mediaUpload.single("file"), async (req, res) => {
+    try {
+      const file = req.file as Express.Multer.File | undefined;
+      if (!file) {
+        return res.status(400).json({ success: false, error: "Nenhum arquivo de vídeo enviado." });
+      }
+      const cleanName = sanitizeFileName(file.originalname);
+      const ext = path.extname(cleanName).toLowerCase();
+      if (!ALLOWED_VIDEO_EXT.has(ext)) {
+        return res.status(400).json({
+          success: false,
+          error: "Formato de vídeo inválido. Envie arquivos MP4, WEBM, MOV ou OGG.",
+        });
+      }
+      const title = String(req.body?.title || "").trim().slice(0, 255);
+      const description = String(req.body?.description || "").trim().slice(0, 2000);
+      const mimeType = file.mimetype || "video/mp4";
+
+      const pool = getDbPool();
+      await pool.query(
+        `INSERT INTO re_pdi_institutional_video (
+          id, title, description, source_type, external_url,
+          file_name, mime_type, file_size, file_data, updated_at
+        ) VALUES (1, $1, $2, 'upload', '', $3, $4, $5, $6, NOW())
+        ON CONFLICT (id) DO UPDATE SET
+          title = EXCLUDED.title,
+          description = EXCLUDED.description,
+          source_type = 'upload',
+          external_url = '',
+          file_name = EXCLUDED.file_name,
+          mime_type = EXCLUDED.mime_type,
+          file_size = EXCLUDED.file_size,
+          file_data = EXCLUDED.file_data,
+          updated_at = NOW()`,
+        [title, description, cleanName, mimeType, file.size, file.buffer]
+      );
+
+      const hydrated = await pool.query(INSTITUTIONAL_VIDEO_SELECT_SQL);
+      res.json({
+        success: true,
+        data: formatInstitutionalVideoRow(hydrated.rows[0]),
+      });
+    } catch (error: any) {
+      console.error("Erro ao enviar arquivo de vídeo institucional PDI:", error);
+      res.status(500).json({
+        success: false,
+        error: "Erro ao salvar o arquivo de vídeo institucional.",
+      });
+    }
+  });
+
+  router.get("/institutional-video/stream", async (req, res) => {
+    try {
+      const pool = getDbPool();
+      const result = await pool.query(
+        "SELECT source_type, external_url, file_name, mime_type, file_data FROM re_pdi_institutional_video WHERE id = 1"
+      );
+      if (result.rows.length === 0) {
+        return res.status(404).json({ success: false, error: "Vídeo institucional não encontrado." });
+      }
+      const row = result.rows[0];
+      if (row.source_type === "link" && row.external_url && isSafeHttpUrl(row.external_url)) {
+        return res.redirect(302, row.external_url);
+      }
+      if (!row.file_data) {
+        return res.status(404).json({ success: false, error: "Arquivo de vídeo indisponível." });
+      }
+
+      const buffer: Buffer = row.file_data;
+      const total = buffer.length;
+      const mimeType = row.mime_type || "video/mp4";
+      const rangeHeader = req.headers.range;
+
+      res.setHeader("Content-Type", mimeType);
+      res.setHeader("Accept-Ranges", "bytes");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+
+      if (rangeHeader) {
+        const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader);
+        if (match) {
+          const start = match[1] ? Number.parseInt(match[1], 10) : 0;
+          const end = match[2] ? Math.min(Number.parseInt(match[2], 10), total - 1) : total - 1;
+          if (start >= 0 && start < total && end >= start) {
+            const chunk = buffer.subarray(start, end + 1);
+            res.status(206);
+            res.setHeader("Content-Range", `bytes ${start}-${end}/${total}`);
+            res.setHeader("Content-Length", String(chunk.length));
+            return res.send(chunk);
+          }
+        }
+      }
+
+      res.setHeader("Content-Length", String(total));
+      return res.send(buffer);
+    } catch (error: any) {
+      console.error("Erro ao reproduzir vídeo institucional PDI:", error);
+      res.status(500).json({ success: false, error: "Erro ao reproduzir vídeo institucional." });
+    }
+  });
+
+  router.delete("/institutional-video", async (_req, res) => {
+    try {
+      const pool = getDbPool();
+      await pool.query("DELETE FROM re_pdi_institutional_video WHERE id = 1");
+      res.json({ success: true });
+    } catch (error: any) {
+      console.error("Erro ao remover vídeo institucional PDI:", error);
+      res.status(500).json({
+        success: false,
+        error: "Erro ao remover o vídeo institucional do Programa PDI.",
+      });
+    }
+  });
+
+  // Presentation (Sobre o Programa & Linhas de Pesquisa)
+  router.get("/presentation", async (_req, res) => {
+    try {
+      const pool = getDbPool();
+      const result = await pool.query(
+        "SELECT id, about_program, research_lines, updated_at FROM re_pdi_presentation WHERE id = 1"
+      );
+      res.json({
+        success: true,
+        data: formatPresentationRow(result.rows[0]),
+      });
+    } catch (error: any) {
+      console.error("Erro ao carregar apresentação do PDI:", error);
+      res.status(500).json({ success: false, error: "Erro ao carregar apresentação do Programa PDI." });
+    }
+  });
+
+  router.put("/presentation", async (req, res) => {
+    try {
+      const aboutProgram = String(req.body?.about_program || "").trim().slice(0, 20000);
+      const researchLines = String(req.body?.research_lines || "").trim().slice(0, 20000);
+      const pool = getDbPool();
+      await pool.query(
+        `INSERT INTO re_pdi_presentation (id, about_program, research_lines, updated_at)
+         VALUES (1, $1, $2, NOW())
+         ON CONFLICT (id) DO UPDATE SET
+           about_program = EXCLUDED.about_program,
+           research_lines = EXCLUDED.research_lines,
+           updated_at = NOW()`,
+        [aboutProgram, researchLines]
+      );
+      const updated = await pool.query(
+        "SELECT id, about_program, research_lines, updated_at FROM re_pdi_presentation WHERE id = 1"
+      );
+      res.json({
+        success: true,
+        data: formatPresentationRow(updated.rows[0]),
+      });
+    } catch (error: any) {
+      console.error("Erro ao salvar apresentação do PDI:", error);
+      res.status(500).json({ success: false, error: "Erro ao salvar apresentação do Programa PDI." });
     }
   });
 
@@ -1009,6 +1432,45 @@ export function createPdiRouter(getDbPool: () => Pool): express.Router {
             }
           }
 
+          if (Array.isArray(req.body?.document_metadata)) {
+            for (const item of req.body.document_metadata) {
+              const mediaId = parseOptionalInt(item?.id);
+              if (!mediaId) continue;
+              const title =
+                item?.title !== undefined ? String(item.title ?? "").trim().slice(0, 300) : undefined;
+              const documentType = String(item?.document_type ?? "").trim().slice(0, 100);
+              const description = String(item?.description ?? "").trim().slice(0, 5000);
+              if (title !== undefined) {
+                if (title) {
+                  const prevRes = await client.query(
+                    "SELECT file_name, external_url FROM re_pdi_media WHERE id = $1 AND project_id = $2",
+                    [mediaId, id]
+                  );
+                  const prevRow = prevRes.rows[0];
+                  const renamed = prevRow
+                    ? buildDocumentFileNameFromTitle(title, prevRow.file_name, !prevRow.external_url)
+                    : undefined;
+                  if (renamed) {
+                    await client.query(
+                      "UPDATE re_pdi_media SET title = $1, file_name = $2, document_type = $3, description = $4 WHERE id = $5 AND project_id = $6",
+                      [title, renamed, documentType, description, mediaId, id]
+                    );
+                    continue;
+                  }
+                }
+                await client.query(
+                  "UPDATE re_pdi_media SET title = $1, document_type = $2, description = $3 WHERE id = $4 AND project_id = $5",
+                  [title, documentType, description, mediaId, id]
+                );
+              } else {
+                await client.query(
+                  "UPDATE re_pdi_media SET document_type = $1, description = $2 WHERE id = $3 AND project_id = $4",
+                  [documentType, description, mediaId, id]
+                );
+              }
+            }
+          }
+
           await client.query("COMMIT");
         }
       } catch (txError) {
@@ -1054,19 +1516,26 @@ export function createPdiRouter(getDbPool: () => Pool): express.Router {
       return res.status(400).json({ success: false, error: "Nenhum arquivo enviado." });
     }
 
-    let captionsList: string[] = [];
-    if (typeof req.body?.captions === "string" && req.body.captions.trim()) {
-      try {
-        const parsed = JSON.parse(req.body.captions);
-        if (Array.isArray(parsed)) {
-          captionsList = parsed.map((c) => String(c ?? "").trim().slice(0, 500));
+    const parseStringArrayBody = (raw: unknown, maxLen: number): string[] => {
+      if (typeof raw === "string" && raw.trim()) {
+        try {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            return parsed.map((c) => String(c ?? "").trim().slice(0, maxLen));
+          }
+        } catch {
+          return [raw.trim().slice(0, maxLen)];
         }
-      } catch {
-        captionsList = [req.body.captions.trim().slice(0, 500)];
+      } else if (Array.isArray(raw)) {
+        return raw.map((c: unknown) => String(c ?? "").trim().slice(0, maxLen));
       }
-    } else if (Array.isArray(req.body?.captions)) {
-      captionsList = req.body.captions.map((c: unknown) => String(c ?? "").trim().slice(0, 500));
-    }
+      return [];
+    };
+
+    const captionsList = parseStringArrayBody(req.body?.captions, 500);
+    const titlesList = parseStringArrayBody(req.body?.titles, 300);
+    const documentTypesList = parseStringArrayBody(req.body?.document_types, 100);
+    const descriptionsList = parseStringArrayBody(req.body?.descriptions, 5000);
 
     try {
       const pool = getDbPool();
@@ -1089,19 +1558,40 @@ export function createPdiRouter(getDbPool: () => Pool): express.Router {
         }
         const category = inferFileCategory(cleanName, file.mimetype, mediaType);
         const caption = captionsList[i] || "";
+        const title =
+          titlesList[i] ||
+          (typeof req.body?.title === "string" ? req.body.title.trim().slice(0, 300) : "");
+        const documentType =
+          documentTypesList[i] ||
+          (typeof req.body?.document_type === "string"
+            ? req.body.document_type.trim().slice(0, 100)
+            : "");
+        const description =
+          descriptionsList[i] ||
+          (typeof req.body?.description === "string"
+            ? req.body.description.trim().slice(0, 5000)
+            : "");
+        const savedFileName =
+          mediaType === "document" && title
+            ? buildDocumentFileNameFromTitle(title, cleanName, true)
+            : cleanName;
         const ins = await pool.query(
           `INSERT INTO re_pdi_media (
-            project_id, media_type, file_name, mime_type, file_size, file_category, caption, file_data
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-          RETURNING id, project_id, media_type, file_name, mime_type, file_size, file_category, external_url, caption, created_at`,
+            project_id, media_type, file_name, mime_type, file_size, file_category, caption, title, document_type, description, file_data
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+          RETURNING id, project_id, media_type, file_name, mime_type, file_size, file_category, external_url, caption,
+                    COALESCE(title, '') AS title, COALESCE(document_type, '') AS document_type, COALESCE(description, '') AS description, created_at`,
           [
             projectId,
             mediaType,
-            cleanName,
+            savedFileName,
             file.mimetype || "application/octet-stream",
             file.size,
             category,
             caption,
+            title,
+            documentType,
+            description,
             file.buffer,
           ]
         );
@@ -1117,6 +1607,9 @@ export function createPdiRouter(getDbPool: () => Pool): express.Router {
           external_url: null,
           url: `/api/reg/pdi/media/${row.id}`,
           caption: row.caption || "",
+          title: row.title || "",
+          document_type: row.document_type || "",
+          description: row.description || "",
           created_at: row.created_at,
         });
       }
@@ -1138,8 +1631,15 @@ export function createPdiRouter(getDbPool: () => Pool): express.Router {
     }
 
     const mediaType = req.body?.media_type === "image" ? "image" : "document";
-    const fileName = sanitizeFileName(String(req.body?.file_name || externalUrl));
+    const rawFileName = sanitizeFileName(String(req.body?.file_name || externalUrl));
     const fileCategory = String(req.body?.file_category || "video").trim().slice(0, 40) || "video";
+    const title = String(req.body?.title || "").trim().slice(0, 300);
+    const fileName =
+      mediaType === "document" && title
+        ? buildDocumentFileNameFromTitle(title, rawFileName, false)
+        : rawFileName;
+    const documentType = String(req.body?.document_type || "").trim().slice(0, 100);
+    const description = String(req.body?.description || "").trim().slice(0, 5000);
 
     try {
       const pool = getDbPool();
@@ -1150,10 +1650,11 @@ export function createPdiRouter(getDbPool: () => Pool): express.Router {
 
       const ins = await pool.query(
         `INSERT INTO re_pdi_media (
-          project_id, media_type, file_name, mime_type, file_size, file_category, external_url
-        ) VALUES ($1, $2, $3, 'text/uri-list', 0, $4, $5)
-        RETURNING id, project_id, media_type, file_name, mime_type, file_size, file_category, external_url, caption, created_at`,
-        [projectId, mediaType, fileName, fileCategory, externalUrl]
+          project_id, media_type, file_name, mime_type, file_size, file_category, external_url, title, document_type, description
+        ) VALUES ($1, $2, $3, 'text/uri-list', 0, $4, $5, $6, $7, $8)
+        RETURNING id, project_id, media_type, file_name, mime_type, file_size, file_category, external_url, caption,
+                  COALESCE(title, '') AS title, COALESCE(document_type, '') AS document_type, COALESCE(description, '') AS description, created_at`,
+        [projectId, mediaType, fileName, fileCategory, externalUrl, title, documentType, description]
       );
       const row = ins.rows[0];
       res.json({
@@ -1169,6 +1670,9 @@ export function createPdiRouter(getDbPool: () => Pool): express.Router {
           external_url: row.external_url,
           url: row.external_url,
           caption: row.caption || "",
+          title: row.title || "",
+          document_type: row.document_type || "",
+          description: row.description || "",
           created_at: row.created_at,
         },
       });
@@ -1200,19 +1704,21 @@ export function createPdiRouter(getDbPool: () => Pool): express.Router {
       }
 
       const safeName = sanitizeFileName(row.file_name);
+      const forceDownload = req.query.download === "1" || req.query.download === "true";
       const isInline =
-        row.media_type === "image" ||
-        row.file_category === "pdf" ||
-        row.file_category === "video" ||
-        String(row.mime_type || "").startsWith("image/") ||
-        String(row.mime_type || "").startsWith("video/") ||
-        row.mime_type === "application/pdf";
+        !forceDownload &&
+        (row.media_type === "image" ||
+          row.file_category === "pdf" ||
+          row.file_category === "video" ||
+          String(row.mime_type || "").startsWith("image/") ||
+          String(row.mime_type || "").startsWith("video/") ||
+          row.mime_type === "application/pdf");
 
       res.setHeader("Content-Type", row.mime_type || "application/octet-stream");
       res.setHeader("X-Content-Type-Options", "nosniff");
       res.setHeader(
         "Content-Disposition",
-        `${isInline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(safeName)}`
+        `${isInline ? "inline" : "attachment"}; filename="${safeName}"; filename*=UTF-8''${encodeURIComponent(safeName)}`
       );
       res.send(row.file_data);
     } catch (error: any) {
@@ -1221,43 +1727,713 @@ export function createPdiRouter(getDbPool: () => Pool): express.Router {
     }
   });
 
+  // ==================== ACERVO CENTRALIZADO DE DOCUMENTOS PDI ====================
+  const formatCentralDocumentRow = (row: any) => {
+    const pid =
+      row.project_id !== null && row.project_id !== undefined ? Number(row.project_id) : null;
+    return {
+      id: Number(row.id),
+      project_id: pid,
+      project_name: row.project_name || null,
+      project_cycle: row.project_cycle || null,
+      scope: pid ? "project" : "program",
+      media_type: row.media_type === "image" ? "image" : "document",
+      file_name: row.file_name,
+      mime_type: row.mime_type || "",
+      file_size: Number(row.file_size || 0),
+      file_category:
+        row.file_category || inferFileCategory(row.file_name, row.mime_type, row.media_type),
+      external_url: row.external_url || null,
+      url: row.external_url || `/api/reg/pdi/media/${row.id}`,
+      caption: row.caption || "",
+      title: row.title || "",
+      document_type: row.document_type || "",
+      description: row.description || "",
+      publication_date: row.publication_date || null,
+      cover_image: row.cover_image || "",
+      cover_format: row.cover_format === "paisagem" ? "paisagem" : "retrato",
+      created_at: row.created_at,
+    };
+  };
+
+  async function fetchHydratedDocumentById(pool: Pool, docId: number) {
+    const res = await pool.query(
+      `SELECT m.id, m.project_id, m.media_type, m.file_name, m.mime_type, m.file_size,
+              m.file_category, m.external_url, m.caption,
+              COALESCE(m.title, '') AS title,
+              COALESCE(m.document_type, '') AS document_type,
+              COALESCE(m.description, '') AS description,
+              CASE WHEN m.publication_date IS NOT NULL THEN TO_CHAR(m.publication_date, 'YYYY-MM-DD') ELSE NULL END AS publication_date,
+              COALESCE(m.cover_image, '') AS cover_image,
+              COALESCE(NULLIF(m.cover_format, ''), 'retrato') AS cover_format,
+              m.created_at,
+              p.project_name AS project_name,
+              p.cycle AS project_cycle
+       FROM re_pdi_media m
+       LEFT JOIN re_pdi_projects p ON p.id = m.project_id
+       WHERE m.id = $1`,
+      [docId]
+    );
+    if (res.rows.length === 0) return null;
+    return formatCentralDocumentRow(res.rows[0]);
+  }
+
+  router.get("/documents", async (_req, res) => {
+    try {
+      const pool = getDbPool();
+      const result = await pool.query(
+        `SELECT m.id, m.project_id, m.media_type, m.file_name, m.mime_type, m.file_size,
+                m.file_category, m.external_url, m.caption,
+                COALESCE(m.title, '') AS title,
+                COALESCE(m.document_type, '') AS document_type,
+                COALESCE(m.description, '') AS description,
+                CASE WHEN m.publication_date IS NOT NULL THEN TO_CHAR(m.publication_date, 'YYYY-MM-DD') ELSE NULL END AS publication_date,
+                COALESCE(m.cover_image, '') AS cover_image,
+                COALESCE(NULLIF(m.cover_format, ''), 'retrato') AS cover_format,
+                m.created_at,
+                p.project_name AS project_name,
+                p.cycle AS project_cycle
+         FROM re_pdi_media m
+         LEFT JOIN re_pdi_projects p ON p.id = m.project_id
+         WHERE m.media_type = 'document'
+         ORDER BY COALESCE(m.publication_date, m.created_at::date) DESC, m.created_at DESC, m.id DESC`
+      );
+      res.json({ success: true, data: result.rows.map(formatCentralDocumentRow) });
+    } catch (error: any) {
+      console.error("Erro ao listar documentos PDI:", error);
+      res.status(500).json({ success: false, error: "Erro ao listar documentos do PDI." });
+    }
+  });
+
+  router.post("/documents", mediaUpload.single("file"), async (req, res) => {
+    const file = req.file;
+    if (!file) {
+      return res.status(400).json({ success: false, error: "Selecione um arquivo para envio." });
+    }
+
+    const cleanName = sanitizeFileName(file.originalname);
+    const ext = path.extname(cleanName).toLowerCase();
+    if (!ALLOWED_DOC_EXT.has(ext)) {
+      return res.status(400).json({
+        success: false,
+        error: `Formato não permitido para "${cleanName}". Envie PDF, Excel, PowerPoint ou Vídeo.`,
+      });
+    }
+
+    const rawProjectId = req.body?.project_id;
+    const projectId =
+      rawProjectId === undefined ||
+      rawProjectId === null ||
+      rawProjectId === "" ||
+      rawProjectId === "program"
+        ? null
+        : parseOptionalInt(rawProjectId);
+    if (
+      rawProjectId !== undefined &&
+      rawProjectId !== null &&
+      rawProjectId !== "" &&
+      rawProjectId !== "program" &&
+      !projectId
+    ) {
+      return res.status(400).json({ success: false, error: "Projeto selecionado inválido." });
+    }
+
+    const title = String(req.body?.title || "").trim().slice(0, 300);
+    const documentType = String(req.body?.document_type || "").trim().slice(0, 100);
+    const description = String(req.body?.description || "").trim().slice(0, 5000);
+    const rawPubDate = String(req.body?.publication_date || "").trim();
+    const publicationDate = rawPubDate ? parseOptionalIsoDate(rawPubDate) : null;
+    if (rawPubDate && !publicationDate) {
+      return res.status(400).json({ success: false, error: "Data de publicação inválida." });
+    }
+    const category = inferFileCategory(cleanName, file.mimetype, "document");
+    const savedFileName = title ? buildDocumentFileNameFromTitle(title, cleanName, true) : cleanName;
+    const replaceMediaId = parseOptionalInt(req.body?.replace_media_id);
+    const coverImage = sanitizeCoverImage(req.body?.cover_image);
+    const coverFormat = sanitizeCoverFormat(req.body?.cover_format);
+
+    try {
+      const pool = getDbPool();
+      if (projectId !== null) {
+        const exists = await pool.query("SELECT id FROM re_pdi_projects WHERE id = $1", [projectId]);
+        if (exists.rows.length === 0) {
+          return res.status(404).json({ success: false, error: "Projeto PDI não encontrado." });
+        }
+      }
+
+      if (replaceMediaId) {
+        const upd = await pool.query(
+          `UPDATE re_pdi_media
+           SET project_id = $1,
+               media_type = 'document',
+               file_name = $2,
+               mime_type = $3,
+               file_size = $4,
+               file_category = $5,
+               external_url = NULL,
+               title = $6,
+               document_type = $7,
+               description = $8,
+               publication_date = $9::date,
+               cover_image = $10,
+               cover_format = $11,
+               file_data = $12
+           WHERE id = $13
+           RETURNING id`,
+          [
+            projectId,
+            savedFileName,
+            file.mimetype || "application/octet-stream",
+            file.size,
+            category,
+            title,
+            documentType,
+            description,
+            publicationDate,
+            coverImage,
+            coverFormat,
+            file.buffer,
+            replaceMediaId,
+          ]
+        );
+        if (upd.rows.length === 0) {
+          return res.status(404).json({ success: false, error: "Documento PDI não encontrado para atualização." });
+        }
+        const hydrated = await fetchHydratedDocumentById(pool, Number(upd.rows[0].id));
+        return res.json({ success: true, data: hydrated });
+      }
+
+      const ins = await pool.query(
+        `INSERT INTO re_pdi_media (
+          project_id, media_type, file_name, mime_type, file_size, file_category,
+          caption, title, document_type, description, publication_date, cover_image, cover_format, file_data
+        ) VALUES ($1, 'document', $2, $3, $4, $5, '', $6, $7, $8, $9::date, $10, $11, $12)
+        RETURNING id`,
+        [
+          projectId,
+          savedFileName,
+          file.mimetype || "application/octet-stream",
+          file.size,
+          category,
+          title,
+          documentType,
+          description,
+          publicationDate,
+          coverImage,
+          coverFormat,
+          file.buffer,
+        ]
+      );
+      const hydrated = await fetchHydratedDocumentById(pool, Number(ins.rows[0].id));
+      res.status(201).json({ success: true, data: hydrated });
+    } catch (error: any) {
+      console.error("Erro ao cadastrar documento PDI:", error);
+      res.status(500).json({ success: false, error: "Erro ao salvar documento do PDI." });
+    }
+  });
+
+  // Chunked document upload (resilient for files > 1.5 MB across proxies and serverless limits)
+  router.post("/documents/upload-chunk", mediaUpload.single("chunk"), async (req, res) => {
+    const file = req.file;
+    if (!file || !file.buffer || file.buffer.length === 0) {
+      return res.status(400).json({ success: false, error: "Parte do arquivo não recebida." });
+    }
+
+    const uploadId = String(req.body?.upload_id || "").trim();
+    if (!/^[a-zA-Z0-9_-]{8,80}$/.test(uploadId)) {
+      return res.status(400).json({ success: false, error: "Identificador de envio inválido." });
+    }
+
+    const chunkIndex = Number.parseInt(String(req.body?.chunk_index ?? ""), 10);
+    const totalChunks = Number.parseInt(String(req.body?.total_chunks ?? ""), 10);
+    if (
+      !Number.isInteger(chunkIndex) ||
+      !Number.isInteger(totalChunks) ||
+      totalChunks < 1 ||
+      totalChunks > 40 ||
+      chunkIndex < 0 ||
+      chunkIndex >= totalChunks
+    ) {
+      return res.status(400).json({ success: false, error: "Índice de parte do arquivo inválido." });
+    }
+
+    if (file.buffer.length > 3 * 1024 * 1024) {
+      return res.status(413).json({ success: false, error: "Parte do arquivo excede o tamanho permitido." });
+    }
+
+    try {
+      const pool = getDbPool();
+      if (chunkIndex === 0) {
+        await pool
+          .query("DELETE FROM re_pdi_upload_chunks WHERE created_at < NOW() - INTERVAL '2 hours'")
+          .catch(() => {});
+      }
+      await pool.query(
+        `INSERT INTO re_pdi_upload_chunks (upload_id, chunk_index, chunk_data)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (upload_id, chunk_index)
+         DO UPDATE SET chunk_data = EXCLUDED.chunk_data, created_at = NOW()`,
+        [uploadId, chunkIndex, file.buffer]
+      );
+      res.json({ success: true, chunk_index: chunkIndex });
+    } catch (error: any) {
+      console.error("Erro ao receber parte do documento PDI:", error);
+      res.status(500).json({ success: false, error: "Erro ao receber parte do arquivo." });
+    }
+  });
+
+  router.post("/documents/upload-complete", async (req, res) => {
+    const uploadId = String(req.body?.upload_id || "").trim();
+    if (!/^[a-zA-Z0-9_-]{8,80}$/.test(uploadId)) {
+      return res.status(400).json({ success: false, error: "Identificador de envio inválido." });
+    }
+
+    const totalChunks = Number.parseInt(String(req.body?.total_chunks ?? ""), 10);
+    if (!Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > 40) {
+      return res.status(400).json({ success: false, error: "Quantidade de partes inválida." });
+    }
+
+    const cleanName = sanitizeFileName(String(req.body?.file_name || "documento.pdf"));
+    const ext = path.extname(cleanName).toLowerCase();
+    if (!ALLOWED_DOC_EXT.has(ext)) {
+      return res.status(400).json({
+        success: false,
+        error: `Formato não permitido para "${cleanName}". Envie PDF, Excel, PowerPoint ou Vídeo.`,
+      });
+    }
+
+    const rawProjectId = req.body?.project_id;
+    const projectId =
+      rawProjectId === undefined ||
+      rawProjectId === null ||
+      rawProjectId === "" ||
+      rawProjectId === "program"
+        ? null
+        : parseOptionalInt(rawProjectId);
+    if (
+      rawProjectId !== undefined &&
+      rawProjectId !== null &&
+      rawProjectId !== "" &&
+      rawProjectId !== "program" &&
+      !projectId
+    ) {
+      return res.status(400).json({ success: false, error: "Projeto selecionado inválido." });
+    }
+
+    const title = String(req.body?.title || "").trim().slice(0, 300);
+    const documentType = String(req.body?.document_type || "").trim().slice(0, 100);
+    const description = String(req.body?.description || "").trim().slice(0, 5000);
+    const rawPubDate = String(req.body?.publication_date || "").trim();
+    const publicationDate = rawPubDate ? parseOptionalIsoDate(rawPubDate) : null;
+    if (rawPubDate && !publicationDate) {
+      return res.status(400).json({ success: false, error: "Data de publicação inválida." });
+    }
+    const mimeType = String(req.body?.mime_type || "application/octet-stream").trim().slice(0, 150) || "application/octet-stream";
+    const category = inferFileCategory(cleanName, mimeType, "document");
+    const savedFileName = title ? buildDocumentFileNameFromTitle(title, cleanName, true) : cleanName;
+    const replaceMediaId = parseOptionalInt(req.body?.replace_media_id);
+    const coverImage = sanitizeCoverImage(req.body?.cover_image);
+    const coverFormat = sanitizeCoverFormat(req.body?.cover_format);
+
+    const pool = getDbPool();
+    const client = await pool.connect();
+    try {
+      if (projectId !== null) {
+        const exists = await client.query("SELECT id FROM re_pdi_projects WHERE id = $1", [projectId]);
+        if (exists.rows.length === 0) {
+          return res.status(404).json({ success: false, error: "Projeto PDI não encontrado." });
+        }
+      }
+
+      const checkRes = await client.query(
+        `SELECT COUNT(*)::int AS cnt,
+                COALESCE(SUM(octet_length(chunk_data)), 0)::bigint AS total_bytes
+         FROM re_pdi_upload_chunks
+         WHERE upload_id = $1`,
+        [uploadId]
+      );
+      const count = Number(checkRes.rows[0]?.cnt || 0);
+      const totalBytes = Number(checkRes.rows[0]?.total_bytes || 0);
+      if (count !== totalChunks || totalBytes <= 0) {
+        return res.status(400).json({
+          success: false,
+          error: "Envio incompleto do arquivo. Tente salvar novamente.",
+        });
+      }
+      if (totalBytes > MAX_PDI_MEDIA_BYTES) {
+        await client.query("DELETE FROM re_pdi_upload_chunks WHERE upload_id = $1", [uploadId]);
+        return res.status(413).json({
+          success: false,
+          error: "O arquivo enviado excede o limite máximo permitido de 30 MB.",
+        });
+      }
+
+      await client.query("BEGIN");
+      let targetMediaId: number;
+      if (replaceMediaId) {
+        const upd = await client.query(
+          `UPDATE re_pdi_media m
+           SET project_id = $1::integer,
+               media_type = 'document',
+               file_name = $2::varchar,
+               mime_type = $3::varchar,
+               file_size = agg.total_size,
+               file_category = $4::varchar,
+               external_url = NULL,
+               title = $5::text,
+               document_type = $6::varchar,
+               description = $7::text,
+               publication_date = $8::date,
+               cover_image = $9::text,
+               cover_format = $10::varchar,
+               file_data = agg.data
+           FROM (
+             SELECT COALESCE(SUM(octet_length(chunk_data)), 0) AS total_size,
+                    string_agg(chunk_data, ''::bytea ORDER BY chunk_index) AS data
+             FROM re_pdi_upload_chunks
+             WHERE upload_id = $11
+           ) AS agg
+           WHERE m.id = $12
+           RETURNING m.id`,
+          [
+            projectId,
+            savedFileName,
+            mimeType,
+            category,
+            title,
+            documentType,
+            description,
+            publicationDate,
+            coverImage,
+            coverFormat,
+            uploadId,
+            replaceMediaId,
+          ]
+        );
+        if (upd.rows.length === 0) {
+          await client.query("ROLLBACK").catch(() => {});
+          return res.status(404).json({ success: false, error: "Documento PDI não encontrado para atualização." });
+        }
+        targetMediaId = Number(upd.rows[0].id);
+      } else {
+        const ins = await client.query(
+          `INSERT INTO re_pdi_media (
+            project_id, media_type, file_name, mime_type, file_size, file_category,
+            caption, title, document_type, description, publication_date, cover_image, cover_format, file_data
+          )
+          SELECT
+            $1::integer,
+            'document',
+            $2::varchar,
+            $3::varchar,
+            COALESCE(SUM(octet_length(chunk_data)), 0),
+            $4::varchar,
+            '',
+            $5::text,
+            $6::varchar,
+            $7::text,
+            $8::date,
+            $9::text,
+            $10::varchar,
+            string_agg(chunk_data, ''::bytea ORDER BY chunk_index)
+          FROM re_pdi_upload_chunks
+          WHERE upload_id = $11
+          RETURNING id`,
+          [
+            projectId,
+            savedFileName,
+            mimeType,
+            category,
+            title,
+            documentType,
+            description,
+            publicationDate,
+            coverImage,
+            coverFormat,
+            uploadId,
+          ]
+        );
+        targetMediaId = Number(ins.rows[0].id);
+      }
+      await client.query("DELETE FROM re_pdi_upload_chunks WHERE upload_id = $1", [uploadId]);
+      await client.query("COMMIT");
+
+      const hydrated = await fetchHydratedDocumentById(pool, targetMediaId);
+      res.status(replaceMediaId ? 200 : 201).json({ success: true, data: hydrated });
+    } catch (error: any) {
+      await client.query("ROLLBACK").catch(() => {});
+      console.error("Erro ao finalizar envio em partes do documento PDI:", error);
+      res.status(500).json({ success: false, error: "Erro ao montar e salvar o documento do PDI." });
+    } finally {
+      client.release();
+    }
+  });
+
+  router.post("/documents/link", async (req, res) => {
+    const externalUrl = String(req.body?.external_url || "").trim();
+    if (!isSafeHttpUrl(externalUrl)) {
+      return res.status(400).json({
+        success: false,
+        error: "Informe uma URL válida iniciada por http:// ou https://.",
+      });
+    }
+
+    const rawProjectId = req.body?.project_id;
+    const projectId =
+      rawProjectId === undefined ||
+      rawProjectId === null ||
+      rawProjectId === "" ||
+      rawProjectId === "program"
+        ? null
+        : parseOptionalInt(rawProjectId);
+    if (
+      rawProjectId !== undefined &&
+      rawProjectId !== null &&
+      rawProjectId !== "" &&
+      rawProjectId !== "program" &&
+      !projectId
+    ) {
+      return res.status(400).json({ success: false, error: "Projeto selecionado inválido." });
+    }
+
+    const rawFileName = sanitizeFileName(String(req.body?.file_name || externalUrl));
+    const fileCategory = String(req.body?.file_category || "pdf").trim().slice(0, 40) || "pdf";
+    const title = String(req.body?.title || "").trim().slice(0, 300);
+    const fileName = title
+      ? buildDocumentFileNameFromTitle(title, rawFileName, false)
+      : rawFileName;
+    const documentType = String(req.body?.document_type || "").trim().slice(0, 100);
+    const description = String(req.body?.description || "").trim().slice(0, 5000);
+    const rawPubDate = String(req.body?.publication_date || "").trim();
+    const publicationDate = rawPubDate ? parseOptionalIsoDate(rawPubDate) : null;
+    if (rawPubDate && !publicationDate) {
+      return res.status(400).json({ success: false, error: "Data de publicação inválida." });
+    }
+    const coverImage = sanitizeCoverImage(req.body?.cover_image);
+    const coverFormat = sanitizeCoverFormat(req.body?.cover_format);
+
+    try {
+      const pool = getDbPool();
+      if (projectId !== null) {
+        const exists = await pool.query("SELECT id FROM re_pdi_projects WHERE id = $1", [projectId]);
+        if (exists.rows.length === 0) {
+          return res.status(404).json({ success: false, error: "Projeto PDI não encontrado." });
+        }
+      }
+
+      const ins = await pool.query(
+        `INSERT INTO re_pdi_media (
+          project_id, media_type, file_name, mime_type, file_size, file_category,
+          external_url, caption, title, document_type, description, publication_date, cover_image, cover_format
+        ) VALUES ($1, 'document', $2, 'text/uri-list', 0, $3, $4, '', $5, $6, $7, $8::date, $9, $10)
+        RETURNING id`,
+        [
+          projectId,
+          fileName,
+          fileCategory,
+          externalUrl,
+          title,
+          documentType,
+          description,
+          publicationDate,
+          coverImage,
+          coverFormat,
+        ]
+      );
+      const hydrated = await fetchHydratedDocumentById(pool, Number(ins.rows[0].id));
+      res.status(201).json({ success: true, data: hydrated });
+    } catch (error: any) {
+      console.error("Erro ao cadastrar link de documento PDI:", error);
+      res.status(500).json({ success: false, error: "Erro ao salvar link de documento." });
+    }
+  });
+
   router.put("/media/:id", async (req, res) => {
     const id = parseOptionalInt(req.params.id);
     if (!id) return res.status(400).json({ success: false, error: "ID de mídia inválido." });
 
     try {
-      const caption = String(req.body?.caption ?? "").trim().slice(0, 500);
       const pool = getDbPool();
-      const upd = await pool.query(
-        `UPDATE re_pdi_media
-         SET caption = $1
-         WHERE id = $2
-         RETURNING id, project_id, media_type, file_name, mime_type, file_size, file_category, external_url, caption, created_at`,
-        [caption, id]
+      const existingRes = await pool.query(
+        `SELECT id, project_id, media_type, file_name, mime_type, file_size, file_category, external_url, caption,
+                COALESCE(title, '') AS title,
+                COALESCE(document_type, '') AS document_type,
+                COALESCE(description, '') AS description,
+                CASE WHEN publication_date IS NOT NULL THEN TO_CHAR(publication_date, 'YYYY-MM-DD') ELSE NULL END AS publication_date,
+                COALESCE(cover_image, '') AS cover_image,
+                COALESCE(NULLIF(cover_format, ''), 'retrato') AS cover_format
+         FROM re_pdi_media
+         WHERE id = $1`,
+        [id]
       );
-      if (upd.rows.length === 0) {
+      if (existingRes.rows.length === 0) {
         return res.status(404).json({ success: false, error: "Arquivo não encontrado." });
       }
-      const row = upd.rows[0];
-      res.json({
-        success: true,
-        data: {
-          id: Number(row.id),
-          project_id: Number(row.project_id),
-          media_type: row.media_type === "image" ? "image" : "document",
-          file_name: row.file_name,
-          mime_type: row.mime_type || "",
-          file_size: Number(row.file_size || 0),
-          file_category: row.file_category || inferFileCategory(row.file_name, row.mime_type, row.media_type),
-          external_url: row.external_url || null,
-          url: row.external_url || `/api/reg/pdi/media/${row.id}`,
-          caption: row.caption || "",
-          created_at: row.created_at,
-        },
-      });
+      const prev = existingRes.rows[0];
+      const nextCaption =
+        req.body?.caption !== undefined
+          ? String(req.body.caption ?? "").trim().slice(0, 500)
+          : String(prev.caption ?? "");
+      const nextTitle =
+        req.body?.title !== undefined
+          ? String(req.body.title ?? "").trim().slice(0, 300)
+          : String(prev.title ?? "");
+      const nextDocType =
+        req.body?.document_type !== undefined
+          ? String(req.body.document_type ?? "").trim().slice(0, 100)
+          : String(prev.document_type ?? "");
+      const nextDescription =
+        req.body?.description !== undefined
+          ? String(req.body.description ?? "").trim().slice(0, 5000)
+          : String(prev.description ?? "");
+
+      let nextPublicationDate: string | null = prev.publication_date || null;
+      if (req.body?.publication_date !== undefined) {
+        const rawPub = String(req.body.publication_date ?? "").trim();
+        if (!rawPub) {
+          nextPublicationDate = null;
+        } else {
+          const parsedPub = parseOptionalIsoDate(rawPub);
+          if (!parsedPub) {
+            return res.status(400).json({ success: false, error: "Data de publicação inválida." });
+          }
+          nextPublicationDate = parsedPub;
+        }
+      }
+
+      const nextCoverImage =
+        req.body?.cover_image !== undefined
+          ? sanitizeCoverImage(req.body.cover_image)
+          : String(prev.cover_image ?? "");
+      const nextCoverFormat =
+        req.body?.cover_format !== undefined
+          ? sanitizeCoverFormat(req.body.cover_format)
+          : sanitizeCoverFormat(prev.cover_format);
+
+      let nextProjectId: number | null =
+        prev.project_id !== null && prev.project_id !== undefined ? Number(prev.project_id) : null;
+      if (req.body?.project_id !== undefined) {
+        const rawPid = req.body.project_id;
+        if (rawPid === null || rawPid === "" || rawPid === "program") {
+          nextProjectId = null;
+        } else {
+          const parsedPid = parseOptionalInt(rawPid);
+          if (!parsedPid) {
+            return res.status(400).json({ success: false, error: "Projeto selecionado inválido." });
+          }
+          const projCheck = await pool.query("SELECT id FROM re_pdi_projects WHERE id = $1", [
+            parsedPid,
+          ]);
+          if (projCheck.rows.length === 0) {
+            return res.status(404).json({ success: false, error: "Projeto PDI não encontrado." });
+          }
+          nextProjectId = parsedPid;
+        }
+      }
+
+      let nextExternalUrl = prev.external_url;
+      let switchedToExternalLink = false;
+      if (req.body?.external_url !== undefined) {
+        const candidateUrl = String(req.body.external_url || "").trim();
+        if (candidateUrl) {
+          if (!isSafeHttpUrl(candidateUrl)) {
+            return res.status(400).json({
+              success: false,
+              error: "Informe uma URL válida iniciada por http:// ou https://.",
+            });
+          }
+          nextExternalUrl = candidateUrl;
+          if (!prev.external_url) {
+            switchedToExternalLink = true;
+          }
+        }
+      }
+
+      let nextFileName = prev.file_name;
+      if (prev.media_type === "document" && nextTitle) {
+        nextFileName = buildDocumentFileNameFromTitle(
+          nextTitle,
+          prev.file_name,
+          !nextExternalUrl
+        );
+      } else if (req.body?.file_name !== undefined && String(req.body.file_name).trim()) {
+        nextFileName = sanitizeFileName(String(req.body.file_name).trim());
+      }
+
+      const nextFileCategory =
+        req.body?.file_category !== undefined && String(req.body.file_category).trim()
+          ? String(req.body.file_category).trim().slice(0, 40)
+          : prev.file_category;
+
+      if (switchedToExternalLink) {
+        await pool.query(
+          `UPDATE re_pdi_media
+           SET project_id = $1,
+               file_name = $2,
+               mime_type = 'text/uri-list',
+               file_size = 0,
+               file_category = $3,
+               external_url = $4,
+               caption = $5,
+               title = $6,
+               document_type = $7,
+               description = $8,
+               publication_date = $9::date,
+               cover_image = $10,
+               cover_format = $11,
+               file_data = NULL
+           WHERE id = $12`,
+          [
+            nextProjectId,
+            nextFileName,
+            nextFileCategory,
+            nextExternalUrl,
+            nextCaption,
+            nextTitle,
+            nextDocType,
+            nextDescription,
+            nextPublicationDate,
+            nextCoverImage,
+            nextCoverFormat,
+            id,
+          ]
+        );
+      } else {
+        await pool.query(
+          `UPDATE re_pdi_media
+           SET project_id = $1,
+               file_name = $2,
+               file_category = $3,
+               external_url = $4,
+               caption = $5,
+               title = $6,
+               document_type = $7,
+               description = $8,
+               publication_date = $9::date,
+               cover_image = $10,
+               cover_format = $11
+           WHERE id = $12`,
+          [
+            nextProjectId,
+            nextFileName,
+            nextFileCategory,
+            nextExternalUrl,
+            nextCaption,
+            nextTitle,
+            nextDocType,
+            nextDescription,
+            nextPublicationDate,
+            nextCoverImage,
+            nextCoverFormat,
+            id,
+          ]
+        );
+      }
+      const hydrated = await fetchHydratedDocumentById(pool, id);
+      res.json({ success: true, data: hydrated });
     } catch (error: any) {
-      console.error("Erro ao atualizar legenda da mídia PDI:", error);
-      res.status(500).json({ success: false, error: "Erro ao atualizar legenda da imagem." });
+      console.error("Erro ao atualizar metadados da mídia PDI:", error);
+      res.status(500).json({ success: false, error: "Erro ao atualizar dados do arquivo." });
     }
   });
 
@@ -1272,6 +2448,386 @@ export function createPdiRouter(getDbPool: () => Pool): express.Router {
       console.error("Erro ao excluir mídia PDI:", error);
       res.status(500).json({ success: false, error: "Erro ao excluir arquivo." });
     }
+  });
+
+  // ==================== EVENTOS PDI ====================
+  const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+  async function fetchHydratedEvents(pool: Pool, singleId?: number) {
+    const eventsQuery = singleId
+      ? await pool.query(
+          `SELECT id, name, COALESCE(location, '') AS location, description,
+                  TO_CHAR(start_date, 'YYYY-MM-DD') AS start_date,
+                  CASE WHEN end_date IS NOT NULL THEN TO_CHAR(end_date, 'YYYY-MM-DD') ELSE NULL END AS end_date,
+                  created_at, updated_at
+           FROM re_pdi_events
+           WHERE id = $1`,
+          [singleId]
+        )
+      : await pool.query(
+          `SELECT id, name, COALESCE(location, '') AS location, description,
+                  TO_CHAR(start_date, 'YYYY-MM-DD') AS start_date,
+                  CASE WHEN end_date IS NOT NULL THEN TO_CHAR(end_date, 'YYYY-MM-DD') ELSE NULL END AS end_date,
+                  created_at, updated_at
+           FROM re_pdi_events
+           ORDER BY start_date DESC, id DESC`
+        );
+
+    if (eventsQuery.rows.length === 0) return [];
+    const eventIds = eventsQuery.rows.map((r) => Number(r.id));
+    const imagesRes = await pool.query(
+      `SELECT id, event_id, file_name, mime_type, file_size, caption,
+              COALESCE(is_cover, FALSE) AS is_cover, created_at
+       FROM re_pdi_event_images
+       WHERE event_id = ANY($1::int[])
+       ORDER BY COALESCE(is_cover, FALSE) DESC, id ASC`,
+      [eventIds]
+    );
+
+    const imagesByEvent = new Map<number, any[]>();
+    for (const img of imagesRes.rows) {
+      const evId = Number(img.event_id);
+      const list = imagesByEvent.get(evId) || [];
+      list.push({
+        id: Number(img.id),
+        event_id: evId,
+        file_name: img.file_name,
+        mime_type: img.mime_type || "image/jpeg",
+        file_size: Number(img.file_size || 0),
+        caption: img.caption || "",
+        is_cover: Boolean(img.is_cover),
+        url: `/api/reg/pdi/event-images/${img.id}`,
+        created_at: img.created_at,
+      });
+      imagesByEvent.set(evId, list);
+    }
+
+    return eventsQuery.rows.map((row) => {
+      const imgs = imagesByEvent.get(Number(row.id)) || [];
+      const explicitCover = imgs.find((i) => i.is_cover);
+      return {
+        id: Number(row.id),
+        name: row.name,
+        location: row.location || "",
+        description: row.description || "",
+        start_date: row.start_date,
+        end_date: row.end_date || null,
+        cover_image_id: explicitCover ? explicitCover.id : imgs[0]?.id ?? null,
+        images: imgs,
+        created_at: row.created_at,
+        updated_at: row.updated_at,
+      };
+    });
+  }
+
+  router.get("/events", async (_req, res) => {
+    try {
+      const pool = getDbPool();
+      const events = await fetchHydratedEvents(pool);
+      res.json({ success: true, data: events });
+    } catch (error: any) {
+      console.error("Erro ao listar eventos PDI:", error);
+      res.status(500).json({ success: false, error: "Erro ao listar eventos PDI." });
+    }
+  });
+
+  router.post("/events", async (req, res) => {
+    try {
+      const name = String(req.body?.name || "").trim().slice(0, 300);
+      const location = String(req.body?.location || "").trim().slice(0, 300);
+      const description = String(req.body?.description || "").trim().slice(0, 15000);
+      const startDate = String(req.body?.start_date || "").trim();
+      const endDateRaw = String(req.body?.end_date || "").trim();
+      const endDate = endDateRaw || null;
+
+      if (!name) {
+        return res.status(400).json({ success: false, error: "Informe o nome do evento." });
+      }
+      if (!ISO_DATE_RE.test(startDate)) {
+        return res.status(400).json({ success: false, error: "Informe uma Data Início válida." });
+      }
+      if (endDate && !ISO_DATE_RE.test(endDate)) {
+        return res.status(400).json({ success: false, error: "Informe uma Data Fim válida." });
+      }
+      if (endDate && endDate < startDate) {
+        return res.status(400).json({
+          success: false,
+          error: "A Data Fim não pode ser anterior à Data Início.",
+        });
+      }
+
+      const pool = getDbPool();
+      const inserted = await pool.query(
+        `INSERT INTO re_pdi_events (name, location, description, start_date, end_date, updated_at)
+         VALUES ($1, $2, $3, $4::date, $5::date, NOW())
+         RETURNING id`,
+        [name, location, description, startDate, endDate]
+      );
+      const [hydrated] = await fetchHydratedEvents(pool, Number(inserted.rows[0].id));
+      res.status(201).json({ success: true, data: hydrated });
+    } catch (error: any) {
+      console.error("Erro ao cadastrar evento PDI:", error);
+      res.status(500).json({ success: false, error: "Erro ao cadastrar evento PDI." });
+    }
+  });
+
+  router.put("/events/:id", async (req, res) => {
+    const id = parseOptionalInt(req.params.id);
+    if (!id) return res.status(400).json({ success: false, error: "ID de evento inválido." });
+
+    try {
+      const name = String(req.body?.name || "").trim().slice(0, 300);
+      const location = String(req.body?.location || "").trim().slice(0, 300);
+      const description = String(req.body?.description || "").trim().slice(0, 15000);
+      const startDate = String(req.body?.start_date || "").trim();
+      const endDateRaw = String(req.body?.end_date || "").trim();
+      const endDate = endDateRaw || null;
+
+      if (!name) {
+        return res.status(400).json({ success: false, error: "Informe o nome do evento." });
+      }
+      if (!ISO_DATE_RE.test(startDate)) {
+        return res.status(400).json({ success: false, error: "Informe uma Data Início válida." });
+      }
+      if (endDate && !ISO_DATE_RE.test(endDate)) {
+        return res.status(400).json({ success: false, error: "Informe uma Data Fim válida." });
+      }
+      if (endDate && endDate < startDate) {
+        return res.status(400).json({
+          success: false,
+          error: "A Data Fim não pode ser anterior à Data Início.",
+        });
+      }
+
+      const pool = getDbPool();
+      const updated = await pool.query(
+        `UPDATE re_pdi_events
+         SET name = $1, location = $2, description = $3, start_date = $4::date, end_date = $5::date, updated_at = NOW()
+         WHERE id = $6
+         RETURNING id`,
+        [name, location, description, startDate, endDate, id]
+      );
+      if (updated.rows.length === 0) {
+        return res.status(404).json({ success: false, error: "Evento não encontrado." });
+      }
+      const coverImageId = parseOptionalInt(req.body?.cover_image_id);
+      if (coverImageId) {
+        const ownsImage = await pool.query(
+          "SELECT id FROM re_pdi_event_images WHERE id = $1 AND event_id = $2",
+          [coverImageId, id]
+        );
+        if (ownsImage.rows.length > 0) {
+          await pool.query("UPDATE re_pdi_event_images SET is_cover = FALSE WHERE event_id = $1", [id]);
+          await pool.query(
+            "UPDATE re_pdi_event_images SET is_cover = TRUE WHERE id = $1 AND event_id = $2",
+            [coverImageId, id]
+          );
+        }
+      }
+      const [hydrated] = await fetchHydratedEvents(pool, id);
+      res.json({ success: true, data: hydrated });
+    } catch (error: any) {
+      console.error("Erro ao atualizar evento PDI:", error);
+      res.status(500).json({ success: false, error: "Erro ao atualizar evento PDI." });
+    }
+  });
+
+  router.delete("/events/:id", async (req, res) => {
+    const id = parseOptionalInt(req.params.id);
+    if (!id) return res.status(400).json({ success: false, error: "ID de evento inválido." });
+    try {
+      const pool = getDbPool();
+      await pool.query("DELETE FROM re_pdi_events WHERE id = $1", [id]);
+      res.json({ success: true });
+    } catch (error: any) {
+      console.error("Erro ao excluir evento PDI:", error);
+      res.status(500).json({ success: false, error: "Erro ao excluir evento PDI." });
+    }
+  });
+
+  router.post("/events/:id/images", mediaUpload.array("files", 20), async (req, res) => {
+    const eventId = parseOptionalInt(req.params.id);
+    if (!eventId) return res.status(400).json({ success: false, error: "ID de evento inválido." });
+
+    try {
+      const pool = getDbPool();
+      const exists = await pool.query("SELECT id FROM re_pdi_events WHERE id = $1", [eventId]);
+      if (exists.rows.length === 0) {
+        return res.status(404).json({ success: false, error: "Evento não encontrado." });
+      }
+
+      const files = (req.files as Express.Multer.File[]) || [];
+      if (files.length === 0) {
+        return res.status(400).json({ success: false, error: "Nenhuma imagem enviada." });
+      }
+
+      let captions: string[] = [];
+      if (typeof req.body?.captions === "string" && req.body.captions.trim()) {
+        try {
+          const parsed = JSON.parse(req.body.captions);
+          if (Array.isArray(parsed)) captions = parsed.map((c) => String(c || "").trim().slice(0, 500));
+        } catch {
+          captions = [];
+        }
+      }
+
+      const isCoverFlag = String(req.body?.is_cover || "").toLowerCase() === "true";
+      const parsedCoverIndex =
+        req.body?.cover_index !== undefined && req.body?.cover_index !== ""
+          ? Number.parseInt(String(req.body.cover_index), 10)
+          : isCoverFlag
+          ? 0
+          : -1;
+
+      const inserted: any[] = [];
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        const cleanName = sanitizeFileName(file.originalname);
+        const ext = path.extname(cleanName).toLowerCase();
+        if (!ALLOWED_IMAGE_EXT.has(ext)) {
+          return res.status(400).json({
+            success: false,
+            error: `Formato inválido para "${cleanName}". Envie imagens PNG, JPG, GIF ou WEBP.`,
+          });
+        }
+        const caption = captions[i] || "";
+        const markAsCover = Number.isInteger(parsedCoverIndex) && parsedCoverIndex === i;
+        if (markAsCover) {
+          await pool.query("UPDATE re_pdi_event_images SET is_cover = FALSE WHERE event_id = $1", [
+            eventId,
+          ]);
+        }
+        const ins = await pool.query(
+          `INSERT INTO re_pdi_event_images (event_id, file_name, mime_type, file_size, file_data, caption, is_cover)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
+           RETURNING id, event_id, file_name, mime_type, file_size, caption, COALESCE(is_cover, FALSE) AS is_cover, created_at`,
+          [eventId, cleanName, file.mimetype || "image/jpeg", file.size, file.buffer, caption, markAsCover]
+        );
+        const row = ins.rows[0];
+        inserted.push({
+          id: Number(row.id),
+          event_id: Number(row.event_id),
+          file_name: row.file_name,
+          mime_type: row.mime_type || "image/jpeg",
+          file_size: Number(row.file_size || 0),
+          caption: row.caption || "",
+          is_cover: Boolean(row.is_cover),
+          url: `/api/reg/pdi/event-images/${row.id}`,
+          created_at: row.created_at,
+        });
+      }
+
+      res.status(201).json({ success: true, data: inserted });
+    } catch (error: any) {
+      console.error("Erro ao enviar imagens do evento PDI:", error);
+      res.status(500).json({ success: false, error: "Erro ao enviar imagens do evento." });
+    }
+  });
+
+  router.get("/event-images/:id", async (req, res) => {
+    const id = parseOptionalInt(req.params.id);
+    if (!id) return res.status(400).json({ success: false, error: "ID de imagem inválido." });
+    try {
+      const pool = getDbPool();
+      const result = await pool.query(
+        "SELECT file_name, mime_type, file_data FROM re_pdi_event_images WHERE id = $1",
+        [id]
+      );
+      if (result.rows.length === 0 || !result.rows[0].file_data) {
+        return res.status(404).json({ success: false, error: "Imagem não encontrada." });
+      }
+      const row = result.rows[0];
+      res.setHeader("Content-Type", row.mime_type || "image/jpeg");
+      res.setHeader("Content-Disposition", `inline; filename="${sanitizeFileName(row.file_name)}"`);
+      res.setHeader("Cache-Control", "public, max-age=86400");
+      return res.send(row.file_data);
+    } catch (error: any) {
+      console.error("Erro ao servir imagem do evento PDI:", error);
+      res.status(500).json({ success: false, error: "Erro ao carregar imagem do evento." });
+    }
+  });
+
+  router.put("/event-images/:id", async (req, res) => {
+    const id = parseOptionalInt(req.params.id);
+    if (!id) return res.status(400).json({ success: false, error: "ID de imagem inválido." });
+    try {
+      const pool = getDbPool();
+      const existing = await pool.query(
+        "SELECT id, event_id, caption, COALESCE(is_cover, FALSE) AS is_cover FROM re_pdi_event_images WHERE id = $1",
+        [id]
+      );
+      if (existing.rows.length === 0) {
+        return res.status(404).json({ success: false, error: "Imagem não encontrada." });
+      }
+      const eventId = Number(existing.rows[0].event_id);
+      const nextCaption =
+        req.body?.caption !== undefined
+          ? String(req.body.caption ?? "").trim().slice(0, 500)
+          : String(existing.rows[0].caption ?? "");
+      const setCover = req.body?.is_cover === true;
+
+      if (setCover) {
+        await pool.query("UPDATE re_pdi_event_images SET is_cover = FALSE WHERE event_id = $1", [
+          eventId,
+        ]);
+      }
+
+      const upd = await pool.query(
+        `UPDATE re_pdi_event_images
+         SET caption = $1,
+             is_cover = CASE WHEN $2::boolean THEN TRUE ELSE COALESCE(is_cover, FALSE) END
+         WHERE id = $3
+         RETURNING id, event_id, file_name, mime_type, file_size, caption, COALESCE(is_cover, FALSE) AS is_cover, created_at`,
+        [nextCaption, setCover, id]
+      );
+      const row = upd.rows[0];
+      res.json({
+        success: true,
+        data: {
+          id: Number(row.id),
+          event_id: Number(row.event_id),
+          file_name: row.file_name,
+          mime_type: row.mime_type || "image/jpeg",
+          file_size: Number(row.file_size || 0),
+          caption: row.caption || "",
+          is_cover: Boolean(row.is_cover),
+          url: `/api/reg/pdi/event-images/${row.id}`,
+          created_at: row.created_at,
+        },
+      });
+    } catch (error: any) {
+      console.error("Erro ao atualizar imagem do evento PDI:", error);
+      res.status(500).json({ success: false, error: "Erro ao atualizar imagem do evento." });
+    }
+  });
+
+  router.delete("/event-images/:id", async (req, res) => {
+    const id = parseOptionalInt(req.params.id);
+    if (!id) return res.status(400).json({ success: false, error: "ID de imagem inválido." });
+    try {
+      const pool = getDbPool();
+      await pool.query("DELETE FROM re_pdi_event_images WHERE id = $1", [id]);
+      res.json({ success: true });
+    } catch (error: any) {
+      console.error("Erro ao excluir imagem do evento PDI:", error);
+      res.status(500).json({ success: false, error: "Erro ao excluir imagem do evento." });
+    }
+  });
+
+  router.use((err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (err && err.name === "MulterError") {
+      if (err.code === "LIMIT_FILE_SIZE") {
+        return res.status(413).json({
+          success: false,
+          error: "O arquivo enviado excede o limite máximo permitido de 30 MB.",
+        });
+      }
+      return res.status(400).json({
+        success: false,
+        error: err.message || "Erro ao processar o arquivo enviado.",
+      });
+    }
+    return next(err);
   });
 
   return router;

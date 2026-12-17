@@ -30,6 +30,11 @@ import {
   Paperclip,
   UserPlus,
   AlertTriangle,
+  BookOpen,
+  Star,
+  MapPin,
+  Smartphone,
+  Monitor,
 } from "lucide-react";
 import * as XLSX from "xlsx";
 
@@ -64,6 +69,208 @@ export interface PdiProgramResolution {
   resolution: PdiCycleResolution;
 }
 
+export interface PdiInstitutionalVideo {
+  id: number;
+  title: string;
+  description: string;
+  source_type: "link" | "upload";
+  external_url: string | null;
+  file_name: string | null;
+  mime_type: string | null;
+  file_size: number;
+  url: string;
+  updated_at?: string;
+}
+
+export interface PdiPresentation {
+  id: number;
+  about_program: string;
+  research_lines: string;
+  updated_at?: string;
+}
+
+export interface PdiEventImage {
+  id: number;
+  event_id: number;
+  file_name: string;
+  mime_type: string;
+  file_size: number;
+  caption?: string;
+  is_cover?: boolean;
+  url: string;
+  created_at?: string;
+}
+
+export interface PdiEvent {
+  id: number;
+  name: string;
+  location?: string;
+  description: string;
+  start_date: string;
+  end_date?: string | null;
+  cover_image_id?: number | null;
+  images: PdiEventImage[];
+  created_at?: string;
+  updated_at?: string;
+}
+
+export function formatIsoDateBR(iso: string | null | undefined): string {
+  const clean = (iso || "").trim().slice(0, 10);
+  const match = clean.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return clean || "";
+  return `${match[3]}/${match[2]}/${match[1]}`;
+}
+
+export function formatPdiEventDateRange(
+  startDate: string | null | undefined,
+  endDate?: string | null
+): string {
+  const start = formatIsoDateBR(startDate);
+  const end = formatIsoDateBR(endDate);
+  if (!start) return end || "Data não informada";
+  if (!end || end === start) return start;
+  return `${start} a ${end}`;
+}
+
+export function parsePresentationParagraphs(raw: string | null | undefined): string[] {
+  const clean = (raw || "").trim();
+  if (!clean) return [];
+  return clean
+    .split(/\r?\n\s*\r?\n+/)
+    .map((p) => p.replace(/\r?\n/g, " ").trim())
+    .filter(Boolean);
+}
+
+export interface ParsedResearchLineItem {
+  title: string;
+  detail?: string;
+}
+
+export function parseResearchLinesItems(
+  raw: string | null | undefined
+): { mode: "list"; items: ParsedResearchLineItem[] } | { mode: "prose"; paragraphs: string[] } | null {
+  const clean = (raw || "").trim();
+  if (!clean) return null;
+  const lines = clean
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return null;
+
+  const bulletPrefixRegex = /^(?:\d+[.)\-–]|[\u2022\-*–•])\s+/;
+  const hasExplicitList = lines.length >= 2 || bulletPrefixRegex.test(lines[0]);
+
+  if (!hasExplicitList) {
+    return { mode: "prose", paragraphs: parsePresentationParagraphs(clean) };
+  }
+
+  const items: ParsedResearchLineItem[] = lines.map((line) => {
+    const stripped = line.replace(bulletPrefixRegex, "").trim();
+    const colonIdx = stripped.indexOf(":");
+    if (colonIdx > 2 && colonIdx <= 90 && colonIdx < stripped.length - 3) {
+      return {
+        title: stripped.slice(0, colonIdx).trim(),
+        detail: stripped.slice(colonIdx + 1).trim(),
+      };
+    }
+    const dashMatch = stripped.match(/^(.{3,90}?)\s+[—–-]\s+(.{3,})$/);
+    if (dashMatch) {
+      return {
+        title: dashMatch[1].trim(),
+        detail: dashMatch[2].trim(),
+      };
+    }
+    return { title: stripped };
+  });
+
+  return { mode: "list", items };
+}
+
+export type InstitutionalVideoEmbed =
+  | { kind: "native"; src: string; provider: string }
+  | { kind: "iframe"; src: string; provider: string }
+  | { kind: "external"; src: string; provider: string };
+
+export function resolveInstitutionalVideoEmbed(
+  sourceType: "link" | "upload",
+  url: string | null | undefined
+): InstitutionalVideoEmbed | null {
+  const cleanUrl = (url || "").trim();
+  if (!cleanUrl) return null;
+
+  if (sourceType === "upload" || cleanUrl.startsWith("/api/reg/pdi/institutional-video/stream") || cleanUrl.startsWith("blob:")) {
+    return { kind: "native", src: cleanUrl, provider: "Vídeo enviado" };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(cleanUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+  } catch {
+    return null;
+  }
+
+  const host = parsed.hostname.replace(/^www\./i, "").toLowerCase();
+  const pathname = parsed.pathname;
+
+  // Direct video files
+  if (/\.(mp4|webm|mov|ogg)(\?.*)?$/i.test(pathname)) {
+    return { kind: "native", src: cleanUrl, provider: "Vídeo direto" };
+  }
+
+  // YouTube
+  if (host === "youtu.be" || host === "youtube.com" || host === "m.youtube.com" || host === "youtube-nocookie.com") {
+    let videoId = "";
+    if (host === "youtu.be") {
+      videoId = pathname.replace(/^\//, "").split("/")[0] || "";
+    } else if (pathname.startsWith("/embed/")) {
+      videoId = pathname.split("/")[2] || "";
+    } else if (pathname.startsWith("/shorts/")) {
+      videoId = pathname.split("/")[2] || "";
+    } else if (pathname.startsWith("/live/")) {
+      videoId = pathname.split("/")[2] || "";
+    } else {
+      videoId = parsed.searchParams.get("v") || "";
+    }
+    videoId = videoId.replace(/[^a-zA-Z0-9_-]/g, "");
+    if (videoId) {
+      return {
+        kind: "iframe",
+        src: `https://www.youtube.com/embed/${videoId}?rel=0`,
+        provider: "YouTube",
+      };
+    }
+  }
+
+  // Vimeo
+  if (host === "vimeo.com" || host === "player.vimeo.com") {
+    const match = pathname.match(/\/(?:video\/)?(\d+)/);
+    if (match?.[1]) {
+      return {
+        kind: "iframe",
+        src: `https://player.vimeo.com/video/${match[1]}`,
+        provider: "Vimeo",
+      };
+    }
+  }
+
+  // Google Drive
+  if (host === "drive.google.com") {
+    const fileMatch = pathname.match(/\/file\/d\/([^/]+)/);
+    const idParam = parsed.searchParams.get("id");
+    const driveId = (fileMatch?.[1] || idParam || "").replace(/[^a-zA-Z0-9_-]/g, "");
+    if (driveId) {
+      return {
+        kind: "iframe",
+        src: `https://drive.google.com/file/d/${driveId}/preview`,
+        provider: "Google Drive",
+      };
+    }
+  }
+
+  return { kind: "external", src: cleanUrl, provider: "Link externo" };
+}
+
 export interface PdiTeamMember {
   id: number;
   name: string;
@@ -75,7 +282,10 @@ export interface PdiTeamMember {
 
 export interface PdiMediaItem {
   id: number;
-  project_id: number;
+  project_id: number | null;
+  project_name?: string | null;
+  project_cycle?: string | null;
+  scope?: "program" | "project";
   media_type: "image" | "document";
   file_name: string;
   mime_type: string;
@@ -84,8 +294,16 @@ export interface PdiMediaItem {
   external_url?: string | null;
   url: string;
   caption?: string;
+  title?: string;
+  document_type?: string;
+  description?: string;
+  publication_date?: string | null;
+  cover_image?: string;
+  cover_format?: "retrato" | "paisagem";
   created_at?: string;
 }
+
+export type PdiCentralDocument = PdiMediaItem;
 
 export interface PdiProject {
   id: number;
@@ -117,6 +335,8 @@ interface PendingExternalLink {
   file_name: string;
   external_url: string;
   file_category: string;
+  document_type: string;
+  description: string;
 }
 
 interface PdiProjectsTabProps {
@@ -130,6 +350,22 @@ const STATUS_OPTIONS = [
   "Em Andamento",
   "Concluído",
 ] as const;
+
+export const DOCUMENT_TYPE_OPTIONS = [
+  "Revista",
+  "Informativo",
+  "Apresentação",
+  "Relatório",
+  "Vídeo",
+  "Proposta Autorizada",
+] as const;
+
+function inferDefaultDocumentType(fileName: string, fileCategory?: string): string {
+  const lower = (fileName || "").toLowerCase();
+  if (fileCategory === "video" || /\.(mp4|webm|mov|ogg)$/i.test(lower)) return "Vídeo";
+  if (fileCategory === "powerpoint" || /\.(ppt|pptx)$/i.test(lower)) return "Apresentação";
+  return "";
+}
 
 const TEAM_ROLE_OPTIONS = [
   "Coordenador Adasa",
@@ -187,13 +423,27 @@ function formatFileSize(bytes: number): string {
 
 function isSafeExternalUrl(url: string | null | undefined): boolean {
   if (!url) return false;
-  if (url.startsWith("/api/reg/pdi/media/")) return true;
+  if (
+    url.startsWith("/api/reg/pdi/media/") ||
+    url.startsWith("/api/reg/pdi/institutional-video/stream")
+  ) {
+    return true;
+  }
   try {
     const parsed = new URL(url);
     return parsed.protocol === "http:" || parsed.protocol === "https:";
   } catch {
     return false;
   }
+}
+
+export function isSafeCoverImageUrl(url: string | null | undefined): boolean {
+  const clean = String(url ?? "").trim();
+  if (!clean) return false;
+  if (/^data:image\/(?:png|jpeg|jpg|gif|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(clean)) {
+    return true;
+  }
+  return isSafeExternalUrl(clean);
 }
 
 export function formatPdiResolutionTitle(res: PdiCycleResolution): string {
@@ -250,17 +500,47 @@ function getDocumentCategoryMeta(category: string) {
 }
 
 export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
-  // Active sub-view: projects, cycles (management resources), or team
-  const [activeSubView, setActiveSubView] = useState<"projects" | "cycles" | "team">("projects");
+  // Active sub-view: presentation, projects, documents, cycles (management resources), team, institutional video, or events
+  const [activeSubView, setActiveSubView] = useState<
+    "presentation" | "projects" | "documents" | "cycles" | "team" | "video" | "events"
+  >("projects");
 
   // Core data
   const [projects, setProjects] = useState<PdiProject[]>([]);
+  const [centralDocuments, setCentralDocuments] = useState<PdiCentralDocument[]>([]);
   const [teamMembers, setTeamMembers] = useState<PdiTeamMember[]>([]);
   const [cycles, setCycles] = useState<PdiCycle[]>([]);
   const [partners, setPartners] = useState<PdiOption[]>([]);
   const [resolutions, setResolutions] = useState<PdiCycleResolution[]>([]);
   const [programResolutions, setProgramResolutions] = useState<PdiProgramResolution[]>([]);
+  const [institutionalVideo, setInstitutionalVideo] = useState<PdiInstitutionalVideo | null>(null);
+  const [presentation, setPresentation] = useState<PdiPresentation | null>(null);
+  const [events, setEvents] = useState<PdiEvent[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+
+  // Centralized Documents tab state
+  const [docSearchQuery, setDocSearchQuery] = useState("");
+  const [docScopeFilter, setDocScopeFilter] = useState<"TODOS" | "program" | "project">("TODOS");
+  const [docTypeFilter, setDocTypeFilter] = useState<string>("TODOS");
+  const [docProjectFilter, setDocProjectFilter] = useState<string>("TODOS");
+  const [isDocModalOpen, setIsDocModalOpen] = useState(false);
+  const [editingDocument, setEditingDocument] = useState<PdiCentralDocument | null>(null);
+  const [docSourceMode, setDocSourceMode] = useState<"upload" | "link">("upload");
+  const [docFormScope, setDocFormScope] = useState<"program" | "project">("program");
+  const [docFormProjectId, setDocFormProjectId] = useState<string>("");
+  const [docFormTitle, setDocFormTitle] = useState<string>("");
+  const [docFormType, setDocFormType] = useState<string>("Revista");
+  const [docFormPublicationDate, setDocFormPublicationDate] = useState<string>("");
+  const [docFormDescription, setDocFormDescription] = useState<string>("");
+  const [docFormFile, setDocFormFile] = useState<File | null>(null);
+  const [docRemoveExistingFile, setDocRemoveExistingFile] = useState(false);
+  const [docFormCoverImage, setDocFormCoverImage] = useState<string>("");
+  const [docFormCoverFormat, setDocFormCoverFormat] = useState<"retrato" | "paisagem">("retrato");
+  const [docFormLinkName, setDocFormLinkName] = useState<string>("");
+  const [docFormLinkUrl, setDocFormLinkUrl] = useState<string>("");
+  const [docFormLinkCategory, setDocFormLinkCategory] = useState<string>("pdf");
+  const [isSavingDocument, setIsSavingDocument] = useState(false);
+  const [docUploadProgress, setDocUploadProgress] = useState<string>("");
 
   // Project filters & sorting
   const [searchQuery, setSearchQuery] = useState("");
@@ -309,15 +589,23 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
   const [originalImageCaptions, setOriginalImageCaptions] = useState<Record<number, string>>({});
   const [savingCaptionId, setSavingCaptionId] = useState<number | null>(null);
   const [existingDocuments, setExistingDocuments] = useState<PdiMediaItem[]>([]);
+  const [originalDocumentMeta, setOriginalDocumentMeta] = useState<
+    Record<number, { document_type: string; description: string }>
+  >({});
+  const [savingDocumentMetaId, setSavingDocumentMetaId] = useState<number | null>(null);
   const [pendingImages, setPendingImages] = useState<
     { id: string; file: File; previewUrl: string; caption: string }[]
   >([]);
-  const [pendingDocuments, setPendingDocuments] = useState<{ id: string; file: File }[]>([]);
+  const [pendingDocuments, setPendingDocuments] = useState<
+    { id: string; file: File; document_type: string; description: string }[]
+  >([]);
   const [pendingLinks, setPendingLinks] = useState<PendingExternalLink[]>([]);
   const [isAddingExternalLink, setIsAddingExternalLink] = useState(false);
   const [extLinkName, setExtLinkName] = useState("");
   const [extLinkUrl, setExtLinkUrl] = useState("");
   const [extLinkCategory, setExtLinkCategory] = useState("video");
+  const [extLinkDocType, setExtLinkDocType] = useState<string>("Vídeo");
+  const [extLinkDescription, setExtLinkDescription] = useState("");
 
   // Team Member Modal state
   const [isTeamModalOpen, setIsTeamModalOpen] = useState(false);
@@ -331,7 +619,11 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
   // Detail & Lightbox Modals
   const [viewingProject, setViewingProject] = useState<PdiProject | null>(null);
   const [viewingMember, setViewingMember] = useState<PdiTeamMember | null>(null);
-  const [lightboxImage, setLightboxImage] = useState<PdiMediaItem | null>(null);
+  const [lightboxImage, setLightboxImage] = useState<{
+    url: string;
+    file_name: string;
+    caption?: string;
+  } | null>(null);
 
   // Cycle / Management Resource Modal state
   const [isCycleModalOpen, setIsCycleModalOpen] = useState(false);
@@ -352,9 +644,49 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
   const [programResNotes, setProgramResNotes] = useState("");
   const [isSavingProgramRes, setIsSavingProgramRes] = useState(false);
 
+  // Institutional Video state
+  const [videoSourceMode, setVideoSourceMode] = useState<"link" | "upload">("link");
+  const [videoFormTitle, setVideoFormTitle] = useState("");
+  const [videoFormDescription, setVideoFormDescription] = useState("");
+  const [videoFormExternalUrl, setVideoFormExternalUrl] = useState("");
+  const [videoFormFile, setVideoFormFile] = useState<File | null>(null);
+  const [videoPreviewObjectUrl, setVideoPreviewObjectUrl] = useState<string | null>(null);
+  const [isSavingVideo, setIsSavingVideo] = useState(false);
+
+  // Presentation state (Sobre o Programa & Linhas de Pesquisa)
+  const [presentationAbout, setPresentationAbout] = useState("");
+  const [presentationResearchLines, setPresentationResearchLines] = useState("");
+  const [isSavingPresentation, setIsSavingPresentation] = useState(false);
+
+  // Events PDI state
+  const [eventSearchQuery, setEventSearchQuery] = useState("");
+  const [isEventModalOpen, setIsEventModalOpen] = useState(false);
+  const [editingEventId, setEditingEventId] = useState<number | null>(null);
+  const [isSavingEvent, setIsSavingEvent] = useState(false);
+  const [eventFormName, setEventFormName] = useState("");
+  const [eventFormLocation, setEventFormLocation] = useState("");
+  const [eventFormDescription, setEventFormDescription] = useState("");
+  const [eventFormStartDate, setEventFormStartDate] = useState("");
+  const [eventFormEndDate, setEventFormEndDate] = useState("");
+  const [existingEventImages, setExistingEventImages] = useState<PdiEventImage[]>([]);
+  const [originalEventImageCaptions, setOriginalEventImageCaptions] = useState<Record<number, string>>({});
+  const [savingEventCaptionId, setSavingEventCaptionId] = useState<number | null>(null);
+  const [selectedEventCoverKey, setSelectedEventCoverKey] = useState<string | null>(null);
+  const [pendingEventImages, setPendingEventImages] = useState<
+    { id: string; file: File; previewUrl: string; caption: string }[]
+  >([]);
+
   // In-app delete confirmation modal
   const [deleteConfirm, setDeleteConfirm] = useState<{
-    type: "project" | "team" | "media" | "cycle" | "program_resolution";
+    type:
+      | "project"
+      | "team"
+      | "media"
+      | "cycle"
+      | "program_resolution"
+      | "institutional_video"
+      | "event"
+      | "event_image";
     id: number;
     label: string;
   } | null>(null);
@@ -381,23 +713,33 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
   const loadAllData = async () => {
     setIsLoading(true);
     try {
-      const [projRes, teamRes, optRes, resolutionsRes] = await Promise.all([
+      const [projRes, teamRes, optRes, resolutionsRes, eventsRes, docsRes] = await Promise.all([
         fetch("/api/reg/pdi/projects", { credentials: "same-origin" }),
         fetch("/api/reg/pdi/team", { credentials: "same-origin" }),
         fetch("/api/reg/pdi/options", { credentials: "same-origin" }),
         fetch("/api/resolutions", { credentials: "same-origin" }).catch(() => null),
+        fetch("/api/reg/pdi/events", { credentials: "same-origin" }).catch(() => null),
+        fetch("/api/reg/pdi/documents", { credentials: "same-origin" }).catch(() => null),
       ]);
-      const [projJson, teamJson, optJson, resJson] = await Promise.all([
+      const [projJson, teamJson, optJson, resJson, eventsJson, docsJson] = await Promise.all([
         parseJsonSafe(projRes),
         parseJsonSafe(teamRes),
         parseJsonSafe(optRes),
         resolutionsRes ? parseJsonSafe(resolutionsRes) : Promise.resolve({ success: false, data: [] }),
+        eventsRes ? parseJsonSafe(eventsRes) : Promise.resolve({ success: false, data: [] }),
+        docsRes ? parseJsonSafe(docsRes) : Promise.resolve({ success: false, data: [] }),
       ]);
 
       if (projJson.success) setProjects(projJson.data || []);
       else showToast("Erro", projJson.error || "Erro ao carregar projetos PDI.", "error");
 
       if (teamJson.success) setTeamMembers(teamJson.data || []);
+      if (eventsJson?.success && Array.isArray(eventsJson.data)) {
+        setEvents(eventsJson.data);
+      }
+      if (docsJson?.success && Array.isArray(docsJson.data)) {
+        setCentralDocuments(docsJson.data);
+      }
       if (optJson.success && optJson.data) {
         if (Array.isArray(optJson.data.cycles)) {
           setCycles(
@@ -417,6 +759,28 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
         if (Array.isArray(optJson.data.program_resolutions)) {
           setProgramResolutions(optJson.data.program_resolutions);
         }
+        const loadedVideo: PdiInstitutionalVideo | null = optJson.data.institutional_video || null;
+        setInstitutionalVideo(loadedVideo);
+        if (loadedVideo) {
+          setVideoSourceMode(loadedVideo.source_type === "upload" ? "upload" : "link");
+          setVideoFormTitle(loadedVideo.title || "");
+          setVideoFormDescription(loadedVideo.description || "");
+          setVideoFormExternalUrl(loadedVideo.external_url || "");
+        } else {
+          setVideoSourceMode("link");
+          setVideoFormTitle("");
+          setVideoFormDescription("");
+          setVideoFormExternalUrl("");
+        }
+        setVideoFormFile(null);
+        setVideoPreviewObjectUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return null;
+        });
+        const loadedPresentation: PdiPresentation | null = optJson.data.presentation || null;
+        setPresentation(loadedPresentation);
+        setPresentationAbout(loadedPresentation?.about_program || "");
+        setPresentationResearchLines(loadedPresentation?.research_lines || "");
       }
       if (resJson?.success && Array.isArray(resJson.data)) {
         const normalizedResolutions: PdiCycleResolution[] = resJson.data
@@ -448,6 +812,14 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
   useEffect(() => {
     loadAllData();
   }, []);
+
+  useEffect(() => {
+    return () => {
+      if (videoPreviewObjectUrl) {
+        URL.revokeObjectURL(videoPreviewObjectUrl);
+      }
+    };
+  }, [videoPreviewObjectUrl]);
 
   // Cleanup object URLs when pendingImages change or unmount
   const clearPendingMedia = () => {
@@ -507,6 +879,10 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
     setOriginalImageCaptions({});
     setSavingCaptionId(null);
     setExistingDocuments([]);
+    setOriginalDocumentMeta({});
+    setSavingDocumentMetaId(null);
+    setExtLinkDocType("Vídeo");
+    setExtLinkDescription("");
     setIsAddingCycle(false);
     setIsAddingPartner(false);
     setIsProjectModalOpen(true);
@@ -538,7 +914,23 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
     });
     setOriginalImageCaptions(captionsMap);
     setSavingCaptionId(null);
-    setExistingDocuments(proj.documents || []);
+    const docs = (proj.documents || []).map((doc) => ({
+      ...doc,
+      document_type: doc.document_type || "",
+      description: doc.description || "",
+    }));
+    setExistingDocuments(docs);
+    const docMetaMap: Record<number, { document_type: string; description: string }> = {};
+    docs.forEach((doc) => {
+      docMetaMap[doc.id] = {
+        document_type: doc.document_type || "",
+        description: doc.description || "",
+      };
+    });
+    setOriginalDocumentMeta(docMetaMap);
+    setSavingDocumentMetaId(null);
+    setExtLinkDocType("Vídeo");
+    setExtLinkDescription("");
     setIsAddingCycle(false);
     setIsAddingPartner(false);
     setIsProjectModalOpen(true);
@@ -698,13 +1090,81 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
     }
   };
 
+  const handleExistingDocumentMetaChange = (
+    docId: number,
+    patch: Partial<{ document_type: string; description: string }>
+  ) => {
+    setExistingDocuments((prev) =>
+      prev.map((doc) => (doc.id === docId ? { ...doc, ...patch } : doc))
+    );
+  };
+
+  const handleSaveSingleDocumentMeta = async (doc: PdiMediaItem) => {
+    const nextType = (doc.document_type || "").trim();
+    const nextDesc = (doc.description || "").trim();
+    setSavingDocumentMetaId(doc.id);
+    try {
+      const res = await fetch(`/api/reg/pdi/media/${doc.id}`, {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ document_type: nextType, description: nextDesc }),
+      });
+      const json = await parseJsonSafe(res);
+      if (!res.ok || !json.success) {
+        showToast("Erro", json.error || "Não foi possível salvar os dados do documento.", "error");
+        return;
+      }
+      const savedType = json.data?.document_type ?? nextType;
+      const savedDesc = json.data?.description ?? nextDesc;
+      setExistingDocuments((prev) =>
+        prev.map((item) =>
+          item.id === doc.id ? { ...item, document_type: savedType, description: savedDesc } : item
+        )
+      );
+      setOriginalDocumentMeta((prev) => ({
+        ...prev,
+        [doc.id]: { document_type: savedType, description: savedDesc },
+      }));
+      setProjects((prev) =>
+        prev.map((proj) =>
+          proj.id === doc.project_id
+            ? {
+                ...proj,
+                documents: (proj.documents || []).map((item) =>
+                  item.id === doc.id
+                    ? { ...item, document_type: savedType, description: savedDesc }
+                    : item
+                ),
+              }
+            : proj
+        )
+      );
+      if (viewingProject && viewingProject.id === doc.project_id) {
+        setViewingProject({
+          ...viewingProject,
+          documents: (viewingProject.documents || []).map((item) =>
+            item.id === doc.id
+              ? { ...item, document_type: savedType, description: savedDesc }
+              : item
+          ),
+        });
+      }
+      showToast("Documento atualizado", "Tipo e descrição do documento salvos com sucesso.", "success");
+    } catch {
+      showToast("Erro", "Falha de comunicação ao salvar os dados do documento.", "error");
+    } finally {
+      setSavingDocumentMetaId(null);
+    }
+  };
+
   // Queue documents (PDF, Excel, PowerPoint, Videos)
   const handleSelectDocuments = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files: File[] = e.target.files ? Array.from(e.target.files) : [];
     if (files.length === 0) return;
 
     const allowedExt = /\.(pdf|xls|xlsx|csv|ppt|pptx|mp4|webm|mov|ogg)$/i;
-    const valid: { id: string; file: File }[] = [];
+    const valid: { id: string; file: File; document_type: string; description: string }[] = [];
     for (const file of files) {
       if (!allowedExt.test(file.name)) {
         showToast(
@@ -714,10 +1174,10 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
         );
         continue;
       }
-      if (file.size > 25 * 1024 * 1024) {
+      if (file.size > 30 * 1024 * 1024) {
         showToast(
           "Arquivo muito grande",
-          `"${file.name}" excede 25 MB. Para vídeos maiores, use a opção "Adicionar Link".`,
+          `"${file.name}" excede 30 MB. Para vídeos maiores, use a opção "Adicionar Link".`,
           "warning"
         );
         continue;
@@ -725,6 +1185,8 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
       valid.push({
         id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
         file,
+        document_type: inferDefaultDocumentType(file.name),
+        description: "",
       });
     }
     if (valid.length > 0) {
@@ -752,10 +1214,14 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
         file_name: trimmedName || trimmedUrl,
         external_url: trimmedUrl,
         file_category: extLinkCategory,
+        document_type: extLinkDocType.trim(),
+        description: extLinkDescription.trim(),
       },
     ]);
     setExtLinkName("");
     setExtLinkUrl("");
+    setExtLinkDocType("Vídeo");
+    setExtLinkDescription("");
     setIsAddingExternalLink(false);
   };
 
@@ -792,6 +1258,11 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
         payload.image_captions = existingImages.map((img) => ({
           id: img.id,
           caption: (img.caption || "").trim(),
+        }));
+        payload.document_metadata = existingDocuments.map((doc) => ({
+          id: doc.id,
+          document_type: (doc.document_type || "").trim(),
+          description: (doc.description || "").trim(),
         }));
       }
 
@@ -842,21 +1313,19 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
         }
       }
 
-      // Upload pending documents one-by-one to stay safely under serverless body limits
+      // Upload pending documents one-by-one using chunked resilient upload for larger files
       if (pendingDocuments.length > 0) {
         const failedDocs: string[] = [];
         for (const p of pendingDocuments) {
-          const docForm = new FormData();
-          docForm.append("media_type", "document");
-          docForm.append("files", p.file);
-          const uploadRes = await fetch(`/api/reg/pdi/projects/${savedProjectId}/media`, {
-            method: "POST",
-            credentials: "same-origin",
-            body: docForm,
+          const uploadRes = await uploadPdiDocumentFileResilient({
+            file: p.file,
+            projectId: savedProjectId,
+            title: "",
+            documentType: p.document_type.trim(),
+            description: p.description.trim(),
           });
-          const uploadJson = await parseJsonSafe(uploadRes);
-          if (!uploadRes.ok || !uploadJson.success) {
-            failedDocs.push(uploadJson.error || p.file.name);
+          if (!uploadRes.success) {
+            failedDocs.push(uploadRes.error || p.file.name);
           }
         }
         if (failedDocs.length > 0) {
@@ -879,6 +1348,8 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
             file_name: link.file_name,
             external_url: link.external_url,
             file_category: link.file_category,
+            document_type: link.document_type.trim(),
+            description: link.description.trim(),
           }),
         });
       }
@@ -1064,6 +1535,396 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
     }
   };
 
+  const handleSelectVideoFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0] || null;
+    e.target.value = "";
+    if (!file) return;
+
+    const ext = file.name.toLowerCase().slice(file.name.lastIndexOf("."));
+    if (![".mp4", ".webm", ".mov", ".ogg"].includes(ext)) {
+      showToast("Formato não suportado", "Envie um vídeo nos formatos MP4, WebM, MOV ou OGG.", "warning");
+      return;
+    }
+    if (file.size > 30 * 1024 * 1024) {
+      showToast("Arquivo muito grande", "O arquivo de vídeo deve ter no máximo 30 MB.", "warning");
+      return;
+    }
+
+    setVideoFormFile(file);
+    setVideoPreviewObjectUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return URL.createObjectURL(file);
+    });
+  };
+
+  const handleSaveInstitutionalVideo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const title = videoFormTitle.trim();
+    const description = videoFormDescription.trim();
+
+    if (videoSourceMode === "link") {
+      const cleanUrl = videoFormExternalUrl.trim();
+      if (!cleanUrl || !isSafeExternalUrl(cleanUrl)) {
+        showToast(
+          "Link inválido",
+          "Informe uma URL válida iniciada por http:// ou https:// (ex.: YouTube, Vimeo ou Google Drive).",
+          "warning"
+        );
+        return;
+      }
+      setIsSavingVideo(true);
+      try {
+        const res = await fetch("/api/reg/pdi/institutional-video", {
+          method: "PUT",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: title || "Vídeo Institucional do Programa PDI",
+            description,
+            external_url: cleanUrl,
+          }),
+        });
+        const json = await parseJsonSafe(res);
+        if (json.success) {
+          showToast("Sucesso", "Vídeo institucional vinculado com sucesso!", "success");
+          await loadAllData();
+        } else {
+          showToast("Erro", json.error || "Não foi possível salvar o vídeo institucional.", "error");
+        }
+      } catch {
+        showToast("Erro", "Falha ao salvar o vídeo institucional.", "error");
+      } finally {
+        setIsSavingVideo(false);
+      }
+      return;
+    }
+
+    // Upload mode
+    if (videoFormFile) {
+      setIsSavingVideo(true);
+      try {
+        const formData = new FormData();
+        formData.append("file", videoFormFile);
+        formData.append("title", title || "Vídeo Institucional do Programa PDI");
+        formData.append("description", description);
+        const res = await fetch("/api/reg/pdi/institutional-video/upload", {
+          method: "POST",
+          credentials: "same-origin",
+          body: formData,
+        });
+        const json = await parseJsonSafe(res);
+        if (json.success) {
+          showToast("Sucesso", "Arquivo de vídeo institucional salvo com sucesso!", "success");
+          await loadAllData();
+        } else {
+          showToast("Erro", json.error || "Não foi possível enviar o arquivo de vídeo.", "error");
+        }
+      } catch {
+        showToast("Erro", "Falha ao enviar o arquivo de vídeo institucional.", "error");
+      } finally {
+        setIsSavingVideo(false);
+      }
+      return;
+    }
+
+    // Keeping existing uploaded file, updating metadata only
+    if (institutionalVideo && institutionalVideo.source_type === "upload") {
+      setIsSavingVideo(true);
+      try {
+        const res = await fetch("/api/reg/pdi/institutional-video", {
+          method: "PUT",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: title || "Vídeo Institucional do Programa PDI",
+            description,
+            keep_existing_upload: true,
+          }),
+        });
+        const json = await parseJsonSafe(res);
+        if (json.success) {
+          showToast("Sucesso", "Informações do vídeo institucional atualizadas!", "success");
+          await loadAllData();
+        } else {
+          showToast("Erro", json.error || "Não foi possível atualizar o vídeo institucional.", "error");
+        }
+      } catch {
+        showToast("Erro", "Falha ao atualizar as informações do vídeo institucional.", "error");
+      } finally {
+        setIsSavingVideo(false);
+      }
+      return;
+    }
+
+    showToast("Arquivo obrigatório", "Selecione um arquivo de vídeo (.mp4, .webm, .mov ou .ogg) para enviar.", "warning");
+  };
+
+  const handleSavePresentation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsSavingPresentation(true);
+    try {
+      const res = await fetch("/api/reg/pdi/presentation", {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          about_program: presentationAbout.trim(),
+          research_lines: presentationResearchLines.trim(),
+        }),
+      });
+      const json = await parseJsonSafe(res);
+      if (json.success) {
+        showToast("Sucesso", "Apresentação do Programa PDI salva com sucesso!", "success");
+        await loadAllData();
+      } else {
+        showToast("Erro", json.error || "Não foi possível salvar a apresentação.", "error");
+      }
+    } catch {
+      showToast("Erro", "Falha ao salvar a apresentação do Programa PDI.", "error");
+    } finally {
+      setIsSavingPresentation(false);
+    }
+  };
+
+  // ==================== EVENTOS PDI HANDLERS ====================
+  const clearPendingEventImages = () => {
+    pendingEventImages.forEach((img) => URL.revokeObjectURL(img.previewUrl));
+    setPendingEventImages([]);
+  };
+
+  const handleOpenNewEvent = () => {
+    clearPendingEventImages();
+    setEditingEventId(null);
+    setEventFormName("");
+    setEventFormLocation("");
+    setEventFormDescription("");
+    setEventFormStartDate("");
+    setEventFormEndDate("");
+    setExistingEventImages([]);
+    setOriginalEventImageCaptions({});
+    setSelectedEventCoverKey(null);
+    setIsEventModalOpen(true);
+  };
+
+  const handleOpenEditEvent = (ev: PdiEvent) => {
+    clearPendingEventImages();
+    setEditingEventId(ev.id);
+    setEventFormName(ev.name || "");
+    setEventFormLocation(ev.location || "");
+    setEventFormDescription(ev.description || "");
+    setEventFormStartDate((ev.start_date || "").slice(0, 10));
+    setEventFormEndDate((ev.end_date || "").slice(0, 10));
+    const imgs = ev.images || [];
+    setExistingEventImages(imgs);
+    const captionMap: Record<number, string> = {};
+    imgs.forEach((img) => {
+      captionMap[img.id] = img.caption || "";
+    });
+    setOriginalEventImageCaptions(captionMap);
+    const coverImg =
+      imgs.find((img) => img.is_cover) ||
+      (ev.cover_image_id ? imgs.find((img) => img.id === ev.cover_image_id) : null) ||
+      imgs[0] ||
+      null;
+    setSelectedEventCoverKey(coverImg ? `existing:${coverImg.id}` : null);
+    setIsEventModalOpen(true);
+  };
+
+  const handleCloseEventModal = () => {
+    clearPendingEventImages();
+    setSelectedEventCoverKey(null);
+    setIsEventModalOpen(false);
+  };
+
+  const handleEventImagesSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files: File[] = Array.from(e.target.files || []);
+    e.target.value = "";
+    const allowedExt = /\.(png|jpe?g|gif|webp)$/i;
+    const valid: { id: string; file: File; previewUrl: string; caption: string }[] = [];
+    for (const file of files) {
+      if (!allowedExt.test(file.name)) {
+        showToast(
+          "Formato não suportado",
+          `"${file.name}" deve estar em formato PNG, JPG, GIF ou WEBP.`,
+          "warning"
+        );
+        continue;
+      }
+      if (file.size > 15 * 1024 * 1024) {
+        showToast("Imagem muito grande", `"${file.name}" excede 15 MB.`, "warning");
+        continue;
+      }
+      valid.push({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        file,
+        previewUrl: URL.createObjectURL(file),
+        caption: "",
+      });
+    }
+    if (valid.length > 0) {
+      setPendingEventImages((prev) => [...prev, ...valid]);
+      setSelectedEventCoverKey((prev) => prev || `pending:${valid[0].id}`);
+    }
+  };
+
+  const handleRemovePendingEventImage = (id: string) => {
+    const nextPending = pendingEventImages.filter((item) => item.id !== id);
+    const target = pendingEventImages.find((item) => item.id === id);
+    if (target) URL.revokeObjectURL(target.previewUrl);
+    setPendingEventImages(nextPending);
+    if (selectedEventCoverKey === `pending:${id}`) {
+      if (existingEventImages.length > 0) {
+        setSelectedEventCoverKey(`existing:${existingEventImages[0].id}`);
+      } else if (nextPending.length > 0) {
+        setSelectedEventCoverKey(`pending:${nextPending[0].id}`);
+      } else {
+        setSelectedEventCoverKey(null);
+      }
+    }
+  };
+
+  const handleSaveEventImageCaption = async (imageId: number, caption: string) => {
+    setSavingEventCaptionId(imageId);
+    try {
+      const res = await fetch(`/api/reg/pdi/event-images/${imageId}`, {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ caption: caption.trim() }),
+      });
+      const json = await parseJsonSafe(res);
+      if (json.success) {
+        const cleanCaption = caption.trim();
+        setOriginalEventImageCaptions((prev) => ({ ...prev, [imageId]: cleanCaption }));
+        setExistingEventImages((prev) =>
+          prev.map((img) => (img.id === imageId ? { ...img, caption: cleanCaption } : img))
+        );
+        showToast("Legenda salva", "Legenda da imagem atualizada.", "success");
+        await loadAllData();
+      } else {
+        showToast("Erro", json.error || "Erro ao salvar legenda da imagem.", "error");
+      }
+    } catch {
+      showToast("Erro", "Falha ao atualizar legenda da imagem.", "error");
+    } finally {
+      setSavingEventCaptionId(null);
+    }
+  };
+
+  const handleSaveEvent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = eventFormName.trim();
+    const startDate = eventFormStartDate.trim();
+    const endDate = eventFormEndDate.trim();
+
+    if (!name) {
+      showToast("Campo obrigatório", "Informe o Nome do Evento.", "warning");
+      return;
+    }
+    if (!startDate) {
+      showToast("Campo obrigatório", "Informe a Data Início do evento.", "warning");
+      return;
+    }
+    if (endDate && endDate < startDate) {
+      showToast("Período inválido", "A Data Fim não pode ser anterior à Data Início.", "warning");
+      return;
+    }
+
+    setIsSavingEvent(true);
+    try {
+      const selectedExistingCoverId =
+        selectedEventCoverKey && selectedEventCoverKey.startsWith("existing:")
+          ? Number(selectedEventCoverKey.slice("existing:".length))
+          : null;
+
+      const url = editingEventId !== null ? `/api/reg/pdi/events/${editingEventId}` : "/api/reg/pdi/events";
+      const method = editingEventId !== null ? "PUT" : "POST";
+      const res = await fetch(url, {
+        method,
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name,
+          location: eventFormLocation.trim(),
+          description: eventFormDescription.trim(),
+          start_date: startDate,
+          end_date: endDate || null,
+          ...(editingEventId !== null && selectedExistingCoverId
+            ? { cover_image_id: selectedExistingCoverId }
+            : {}),
+        }),
+      });
+      const json = await parseJsonSafe(res);
+      if (!json.success || !json.data) {
+        showToast("Erro", json.error || "Não foi possível salvar o evento PDI.", "error");
+        return;
+      }
+
+      const savedEventId = Number(json.data.id);
+
+      // Update any modified captions on existing images
+      if (editingEventId !== null) {
+        for (const img of existingEventImages) {
+          const nextCaption = (img.caption || "").trim();
+          const prevCaption = (originalEventImageCaptions[img.id] || "").trim();
+          if (nextCaption !== prevCaption) {
+            await fetch(`/api/reg/pdi/event-images/${img.id}`, {
+              method: "PUT",
+              credentials: "same-origin",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ caption: nextCaption }),
+            });
+          }
+        }
+      }
+
+      // Upload pending images one-by-one (preserving cover selection)
+      if (pendingEventImages.length > 0) {
+        const failedImages: string[] = [];
+        for (const item of pendingEventImages) {
+          const fd = new FormData();
+          fd.append("files", item.file);
+          fd.append("captions", JSON.stringify([item.caption.trim()]));
+          if (selectedEventCoverKey === `pending:${item.id}`) {
+            fd.append("is_cover", "true");
+          }
+          const upRes = await fetch(`/api/reg/pdi/events/${savedEventId}/images`, {
+            method: "POST",
+            credentials: "same-origin",
+            body: fd,
+          });
+          const upJson = await parseJsonSafe(upRes);
+          if (!upJson.success) {
+            failedImages.push(item.file.name);
+          }
+        }
+        if (failedImages.length > 0) {
+          showToast(
+            "Aviso no envio de imagens",
+            `Evento salvo, mas algumas imagens falharam: ${failedImages.join(", ")}.`,
+            "warning"
+          );
+        }
+      }
+
+      showToast(
+        "Sucesso",
+        editingEventId !== null
+          ? "Evento PDI atualizado com sucesso!"
+          : "Evento PDI cadastrado com sucesso!",
+        "success"
+      );
+      clearPendingEventImages();
+      setSelectedEventCoverKey(null);
+      setIsEventModalOpen(false);
+      await loadAllData();
+    } catch {
+      showToast("Erro", "Falha ao salvar o evento PDI.", "error");
+    } finally {
+      setIsSavingEvent(false);
+    }
+  };
+
   // Execute confirmed delete
   const executeConfirmedDelete = async () => {
     if (!deleteConfirm) return;
@@ -1140,11 +2001,509 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
         } else {
           showToast("Erro", json.error || "Erro ao remover vínculo da resolução.", "error");
         }
+      } else if (type === "institutional_video") {
+        const res = await fetch("/api/reg/pdi/institutional-video", {
+          method: "DELETE",
+          credentials: "same-origin",
+        });
+        const json = await parseJsonSafe(res);
+        if (json.success) {
+          showToast("Sucesso", "Vídeo institucional removido do Programa PDI!", "success");
+          await loadAllData();
+        } else {
+          showToast("Erro", json.error || "Erro ao remover o vídeo institucional.", "error");
+        }
+      } else if (type === "event") {
+        const res = await fetch(`/api/reg/pdi/events/${id}`, {
+          method: "DELETE",
+          credentials: "same-origin",
+        });
+        const json = await parseJsonSafe(res);
+        if (json.success) {
+          showToast("Sucesso", "Evento PDI excluído com sucesso!", "success");
+          await loadAllData();
+        } else {
+          showToast("Erro", json.error || "Erro ao excluir evento PDI.", "error");
+        }
+      } else if (type === "event_image") {
+        const res = await fetch(`/api/reg/pdi/event-images/${id}`, {
+          method: "DELETE",
+          credentials: "same-origin",
+        });
+        const json = await parseJsonSafe(res);
+        if (json.success) {
+          const remainingExisting = existingEventImages.filter((img) => img.id !== id);
+          setExistingEventImages(remainingExisting);
+          setOriginalEventImageCaptions((prev) => {
+            const next = { ...prev };
+            delete next[id];
+            return next;
+          });
+          if (selectedEventCoverKey === `existing:${id}`) {
+            if (remainingExisting.length > 0) {
+              setSelectedEventCoverKey(`existing:${remainingExisting[0].id}`);
+            } else if (pendingEventImages.length > 0) {
+              setSelectedEventCoverKey(`pending:${pendingEventImages[0].id}`);
+            } else {
+              setSelectedEventCoverKey(null);
+            }
+          }
+          showToast("Sucesso", "Imagem removida do evento!", "success");
+          await loadAllData();
+        } else {
+          showToast("Erro", json.error || "Erro ao remover imagem do evento.", "error");
+        }
       }
     } catch {
       showToast("Erro", "Não foi possível concluir a exclusão.", "error");
     }
   };
+
+  const filteredEvents = useMemo(() => {
+    const term = eventSearchQuery.trim().toLowerCase();
+    if (!term) return events;
+    return events.filter(
+      (ev) =>
+        (ev.name || "").toLowerCase().includes(term) ||
+        (ev.location || "").toLowerCase().includes(term) ||
+        (ev.description || "").toLowerCase().includes(term) ||
+        formatPdiEventDateRange(ev.start_date, ev.end_date).toLowerCase().includes(term)
+    );
+  }, [events, eventSearchQuery]);
+
+  // ==================== CENTRALIZED DOCUMENTS HANDLERS ====================
+  const handleOpenNewDocument = () => {
+    setEditingDocument(null);
+    setDocSourceMode("upload");
+    setDocFormScope("program");
+    setDocFormProjectId(projects[0] ? String(projects[0].id) : "");
+    setDocFormTitle("");
+    setDocFormType("Revista");
+    setDocFormPublicationDate("");
+    setDocFormDescription("");
+    setDocFormFile(null);
+    setDocRemoveExistingFile(false);
+    setDocFormCoverImage("");
+    setDocFormCoverFormat("retrato");
+    setDocFormLinkName("");
+    setDocFormLinkUrl("");
+    setDocFormLinkCategory("pdf");
+    setIsDocModalOpen(true);
+  };
+
+  const handleOpenEditDocument = (doc: PdiCentralDocument) => {
+    setEditingDocument(doc);
+    setDocSourceMode(doc.external_url ? "link" : "upload");
+    setDocFormScope(doc.project_id ? "project" : "program");
+    setDocFormProjectId(doc.project_id ? String(doc.project_id) : projects[0] ? String(projects[0].id) : "");
+    setDocFormTitle(doc.title || "");
+    setDocFormType(doc.document_type || "");
+    setDocFormPublicationDate((doc.publication_date || "").slice(0, 10));
+    setDocFormDescription(doc.description || "");
+    setDocFormFile(null);
+    setDocRemoveExistingFile(false);
+    setDocFormCoverImage(doc.cover_image || "");
+    setDocFormCoverFormat(doc.cover_format === "paisagem" ? "paisagem" : "retrato");
+    setDocFormLinkName(doc.file_name || "");
+    setDocFormLinkUrl(doc.external_url || "");
+    setDocFormLinkCategory(doc.file_category || "pdf");
+    setIsDocModalOpen(true);
+  };
+
+  const handleCentralDocCoverUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    if (file.size > 3 * 1024 * 1024) {
+      showToast("Arquivo muito grande", "A imagem deve ter no máximo 3MB.", "error");
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      if (event.target?.result) {
+        const base64 = event.target.result as string;
+        setDocFormCoverImage(base64);
+
+        const img = new Image();
+        img.onload = () => {
+          const ratio = img.naturalWidth / (img.naturalHeight || 1);
+          if (ratio > 1.15) {
+            setDocFormCoverFormat("paisagem");
+            showToast(
+              "Formato detectado",
+              `Imagem horizontal identificada (${img.naturalWidth}x${img.naturalHeight}px). Ajustado para Paisagem.`,
+              "info"
+            );
+          } else {
+            setDocFormCoverFormat("retrato");
+            showToast(
+              "Formato detectado",
+              `Imagem vertical identificada (${img.naturalWidth}x${img.naturalHeight}px). Ajustado para Retrato.`,
+              "info"
+            );
+          }
+        };
+        img.src = base64;
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSelectCentralDocFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0] || null;
+    e.target.value = "";
+    if (!file) return;
+    const allowedExt = /\.(pdf|xls|xlsx|csv|ppt|pptx|mp4|webm|mov|ogg)$/i;
+    if (!allowedExt.test(file.name)) {
+      showToast(
+        "Formato não suportado",
+        `"${file.name}" deve estar em formato PDF, Excel (.xls/.xlsx), PowerPoint (.ppt/.pptx) ou Vídeo (.mp4/.webm/.mov).`,
+        "warning"
+      );
+      return;
+    }
+    if (file.size > 30 * 1024 * 1024) {
+      showToast(
+        "Arquivo muito grande",
+        `"${file.name}" excede o limite de 30 MB. Para arquivos maiores, use a opção "Link Externo".`,
+        "warning"
+      );
+      return;
+    }
+    setDocFormFile(file);
+    if (!editingDocument) {
+      const inferred = inferDefaultDocumentType(file.name);
+      if (inferred) setDocFormType(inferred);
+    }
+  };
+
+  const uploadPdiDocumentFileResilient = async ({
+    file,
+    projectId,
+    title,
+    documentType,
+    description,
+    publicationDate,
+    coverImage,
+    coverFormat,
+    replaceMediaId,
+    onProgress,
+  }: {
+    file: File;
+    projectId: number | null;
+    title: string;
+    documentType: string;
+    description: string;
+    publicationDate?: string;
+    coverImage?: string;
+    coverFormat?: "retrato" | "paisagem";
+    replaceMediaId?: number | null;
+    onProgress?: (label: string) => void;
+  }): Promise<{ success: boolean; error?: string; data?: any }> => {
+    const CHUNK_SIZE = Math.floor(1.5 * 1024 * 1024); // 1.5 MB per request (safe under 4.5 MB limits)
+    const uploadChunked = async (): Promise<{ success: boolean; error?: string; data?: any }> => {
+      const totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
+      const uploadId = `pdi_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+
+      for (let i = 0; i < totalChunks; i++) {
+        const start = i * CHUNK_SIZE;
+        const end = Math.min(file.size, start + CHUNK_SIZE);
+        const slice = file.slice(start, end);
+        const pct = Math.min(95, Math.round(((i + 1) / totalChunks) * 95));
+        onProgress?.(`Enviando (${i + 1}/${totalChunks} · ${pct}%)...`);
+
+        let lastError = "Falha de comunicação ao enviar parte do arquivo.";
+        let sent = false;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const fd = new FormData();
+            fd.append("upload_id", uploadId);
+            fd.append("chunk_index", String(i));
+            fd.append("total_chunks", String(totalChunks));
+            fd.append("chunk", slice, `chunk_${i}.bin`);
+            const res = await fetch("/api/reg/pdi/documents/upload-chunk", {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "X-Requested-With": "XMLHttpRequest" },
+              body: fd,
+            });
+            const json = await parseJsonSafe(res);
+            if (res.ok && json.success) {
+              sent = true;
+              break;
+            }
+            lastError = json.error || `Erro HTTP ${res.status} ao enviar parte ${i + 1}/${totalChunks}.`;
+            if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
+              break;
+            }
+          } catch (err: any) {
+            lastError = err?.message
+              ? `Falha de rede na parte ${i + 1}/${totalChunks} (${err.message}).`
+              : `Falha de comunicação na parte ${i + 1}/${totalChunks}.`;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 600));
+        }
+        if (!sent) {
+          return { success: false, error: lastError };
+        }
+      }
+
+      onProgress?.("Finalizando salvamento...");
+      const completeRes = await fetch("/api/reg/pdi/documents/upload-complete", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Requested-With": "XMLHttpRequest",
+        },
+        body: JSON.stringify({
+          upload_id: uploadId,
+          total_chunks: totalChunks,
+          file_name: file.name,
+          mime_type: file.type || "application/octet-stream",
+          file_size: file.size,
+          project_id: projectId !== null ? projectId : "program",
+          title,
+          document_type: documentType,
+          description,
+          publication_date: publicationDate || null,
+          cover_image: coverImage || "",
+          cover_format: coverFormat || "retrato",
+          replace_media_id: replaceMediaId || null,
+        }),
+      });
+      const completeJson = await parseJsonSafe(completeRes);
+      if (!completeRes.ok || !completeJson.success) {
+        return {
+          success: false,
+          error: completeJson.error || `Erro ao finalizar o documento (HTTP ${completeRes.status}).`,
+        };
+      }
+      return { success: true, data: completeJson.data };
+    };
+
+    const estimatedPayloadBytes = file.size + (coverImage ? coverImage.length : 0);
+    if (estimatedPayloadBytes > CHUNK_SIZE) {
+      return uploadChunked();
+    }
+
+    onProgress?.("Enviando arquivo...");
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("project_id", projectId !== null ? String(projectId) : "program");
+      fd.append("title", title);
+      fd.append("document_type", documentType);
+      fd.append("description", description);
+      if (publicationDate) {
+        fd.append("publication_date", publicationDate);
+      }
+      if (coverImage) {
+        fd.append("cover_image", coverImage);
+      }
+      fd.append("cover_format", coverFormat || "retrato");
+      if (replaceMediaId) {
+        fd.append("replace_media_id", String(replaceMediaId));
+      }
+      const res = await fetch("/api/reg/pdi/documents", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "X-Requested-With": "XMLHttpRequest" },
+        body: fd,
+      });
+      if (res.status === 413) {
+        return uploadChunked();
+      }
+      const json = await parseJsonSafe(res);
+      if (!res.ok || !json.success) {
+        return {
+          success: false,
+          error: json.error || `Não foi possível enviar o documento (HTTP ${res.status}).`,
+        };
+      }
+      return { success: true, data: json.data };
+    } catch {
+      return uploadChunked();
+    }
+  };
+
+  const handleSaveCentralDocument = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (docFormScope === "project" && !docFormProjectId) {
+      showToast("Projeto obrigatório", "Selecione o projeto ao qual o documento será vinculado.", "warning");
+      return;
+    }
+
+    if (!docFormTitle.trim()) {
+      showToast("Título obrigatório", "Informe o título do documento.", "warning");
+      return;
+    }
+
+    const targetProjectId = docFormScope === "project" ? Number(docFormProjectId) : null;
+    setIsSavingDocument(true);
+    setDocUploadProgress("");
+    try {
+      if (editingDocument) {
+        const shouldReplaceWithUpload =
+          (docRemoveExistingFile || Boolean(editingDocument.external_url)) &&
+          docSourceMode === "upload";
+
+        if (docRemoveExistingFile && docSourceMode === "upload" && !docFormFile) {
+          showToast(
+            "Novo arquivo obrigatório",
+            "Envie um novo arquivo ou altere para Link Externo para substituir o arquivo removido.",
+            "warning"
+          );
+          return;
+        }
+
+        if (shouldReplaceWithUpload && docFormFile) {
+          const uploadResult = await uploadPdiDocumentFileResilient({
+            file: docFormFile,
+            projectId: targetProjectId,
+            title: docFormTitle.trim(),
+            documentType: docFormType.trim(),
+            description: docFormDescription.trim(),
+            publicationDate: docFormPublicationDate.trim(),
+            coverImage: docFormCoverImage.trim(),
+            coverFormat: docFormCoverFormat,
+            replaceMediaId: editingDocument.id,
+            onProgress: (label) => setDocUploadProgress(label),
+          });
+          if (!uploadResult.success) {
+            showToast("Erro", uploadResult.error || "Não foi possível substituir o arquivo do documento.", "error");
+            return;
+          }
+          showToast("Sucesso", "Documento atualizado com sucesso!", "success");
+        } else {
+          const payload: Record<string, unknown> = {
+            project_id: targetProjectId,
+            title: docFormTitle.trim(),
+            document_type: docFormType.trim(),
+            description: docFormDescription.trim(),
+            publication_date: docFormPublicationDate.trim() || null,
+            cover_image: docFormCoverImage.trim(),
+            cover_format: docFormCoverFormat,
+          };
+          if (
+            (editingDocument.external_url && docSourceMode === "link") ||
+            (docRemoveExistingFile && docSourceMode === "link")
+          ) {
+            const cleanUrl = docFormLinkUrl.trim();
+            if (!isSafeExternalUrl(cleanUrl)) {
+              showToast("URL inválida", "Informe uma URL válida iniciada por http:// ou https://.", "error");
+              return;
+            }
+            payload.external_url = cleanUrl;
+            payload.file_name = docFormLinkName.trim() || docFormTitle.trim() || cleanUrl;
+            payload.file_category = docFormLinkCategory;
+          }
+          const res = await fetch(`/api/reg/pdi/media/${editingDocument.id}`, {
+            method: "PUT",
+            credentials: "same-origin",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Requested-With": "XMLHttpRequest",
+            },
+            body: JSON.stringify(payload),
+          });
+          const json = await parseJsonSafe(res);
+          if (!res.ok || !json.success) {
+            showToast("Erro", json.error || "Não foi possível atualizar o documento.", "error");
+            return;
+          }
+          showToast("Sucesso", "Documento atualizado com sucesso!", "success");
+        }
+      } else if (docSourceMode === "upload") {
+        if (!docFormFile) {
+          showToast("Arquivo obrigatório", "Selecione um arquivo para anexar.", "warning");
+          return;
+        }
+        const uploadResult = await uploadPdiDocumentFileResilient({
+          file: docFormFile,
+          projectId: targetProjectId,
+          title: docFormTitle.trim(),
+          documentType: docFormType.trim(),
+          description: docFormDescription.trim(),
+          publicationDate: docFormPublicationDate.trim(),
+          coverImage: docFormCoverImage.trim(),
+          coverFormat: docFormCoverFormat,
+          onProgress: (label) => setDocUploadProgress(label),
+        });
+        if (!uploadResult.success) {
+          showToast("Erro", uploadResult.error || "Não foi possível enviar o documento.", "error");
+          return;
+        }
+        showToast("Sucesso", "Documento cadastrado com sucesso!", "success");
+      } else {
+        const cleanUrl = docFormLinkUrl.trim();
+        if (!isSafeExternalUrl(cleanUrl)) {
+          showToast("URL inválida", "Informe uma URL válida iniciada por http:// ou https://.", "error");
+          return;
+        }
+        const res = await fetch("/api/reg/pdi/documents/link", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Requested-With": "XMLHttpRequest",
+          },
+          body: JSON.stringify({
+            project_id: targetProjectId,
+            file_name: docFormLinkName.trim() || docFormTitle.trim() || cleanUrl,
+            external_url: cleanUrl,
+            file_category: docFormLinkCategory,
+            title: docFormTitle.trim(),
+            document_type: docFormType.trim(),
+            description: docFormDescription.trim(),
+            publication_date: docFormPublicationDate.trim() || null,
+            cover_image: docFormCoverImage.trim(),
+            cover_format: docFormCoverFormat,
+          }),
+        });
+        const json = await parseJsonSafe(res);
+        if (!res.ok || !json.success) {
+          showToast("Erro", json.error || "Não foi possível salvar o link do documento.", "error");
+          return;
+        }
+        showToast("Sucesso", "Link de documento cadastrado com sucesso!", "success");
+      }
+
+      setIsDocModalOpen(false);
+      setEditingDocument(null);
+      setDocFormFile(null);
+      await loadAllData();
+    } catch (err: any) {
+      const detail = err?.message ? ` (${err.message})` : "";
+      showToast("Erro", `Falha de comunicação ao salvar o documento${detail}.`, "error");
+    } finally {
+      setIsSavingDocument(false);
+      setDocUploadProgress("");
+    }
+  };
+
+  const filteredCentralDocuments = useMemo(() => {
+    const term = docSearchQuery.trim().toLowerCase();
+    return centralDocuments.filter((doc) => {
+      const isProgram = doc.project_id === null || doc.project_id === undefined;
+      if (docScopeFilter === "program" && !isProgram) return false;
+      if (docScopeFilter === "project" && isProgram) return false;
+      if (docTypeFilter !== "TODOS" && (doc.document_type || "") !== docTypeFilter) return false;
+      if (docProjectFilter !== "TODOS" && String(doc.project_id ?? "") !== docProjectFilter) return false;
+      if (!term) return true;
+      return (
+        (doc.title || "").toLowerCase().includes(term) ||
+        (doc.description || "").toLowerCase().includes(term) ||
+        (doc.file_name || "").toLowerCase().includes(term) ||
+        (doc.document_type || "").toLowerCase().includes(term) ||
+        (doc.project_name || "").toLowerCase().includes(term) ||
+        formatIsoDateBR(doc.publication_date).toLowerCase().includes(term) ||
+        (isProgram && "programa pdi geral".includes(term))
+      );
+    });
+  }, [centralDocuments, docSearchQuery, docScopeFilter, docTypeFilter, docProjectFilter]);
 
   // Filtered & sorted projects
   const cycleFilterOptions = useMemo(
@@ -1206,38 +2565,6 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
       return matchSearch && matchRole;
     });
   }, [teamMembers, teamSearchQuery, filterTeamRole]);
-
-  // KPI metrics for filtered projects
-  const kpiStats = useMemo(() => {
-    const total = filteredProjects.length;
-    const totalPdi = filteredProjects.reduce((acc, p) => acc + Number(p.pdi_investment || 0), 0);
-    const totalPartner = filteredProjects.reduce((acc, p) => acc + Number(p.partner_investment || 0), 0);
-    const totalInvest = totalPdi + totalPartner;
-    const applicableCycles =
-      filterCycle === "TODOS" ? cycles : cycles.filter((c) => c.name === filterCycle);
-    const totalManagementResource = applicableCycles.reduce(
-      (acc, c) => acc + Number(c.management_resource || 0),
-      0
-    );
-    const avgExec =
-      total > 0
-        ? filteredProjects.reduce((acc, p) => acc + Number(p.physical_execution || 0), 0) / total
-        : 0;
-    const activeCount = filteredProjects.filter((p) => p.status === "Em Andamento").length;
-    const doneCount = filteredProjects.filter((p) => p.status === "Concluído").length;
-    return {
-      total,
-      totalInvest,
-      totalPdi,
-      totalPartner,
-      totalManagementResource,
-      totalPdiWithManagement: totalPdi + totalManagementResource,
-      totalGlobalWithManagement: totalPdi + totalPartner + totalManagementResource,
-      avgExec,
-      activeCount,
-      doneCount,
-    };
-  }, [filteredProjects, cycles, filterCycle]);
 
   const cycleSummaries = useMemo(() => {
     return cycles.map((cycle) => {
@@ -1453,7 +2780,7 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
                 <Plus size={16} /> Novo Ciclo / Recurso
               </button>
             </>
-          ) : (
+          ) : activeSubView === "team" ? (
             <>
               <button
                 onClick={() => setActiveSubView("projects")}
@@ -1468,12 +2795,72 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
                 <UserPlus size={16} /> Novo Membro PDI
               </button>
             </>
+          ) : activeSubView === "documents" ? (
+            <>
+              <button
+                onClick={() => setActiveSubView("projects")}
+                className="flex items-center gap-2 border-2 border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-slate-700 px-5 py-3 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer"
+              >
+                <FlaskConical size={16} /> Projetos PDI ({projects.length})
+              </button>
+              <button
+                onClick={handleOpenNewDocument}
+                className="flex items-center gap-2 bg-adasa-mid hover:bg-adasa-hover text-white px-5 py-3 rounded-xl text-xs font-black uppercase tracking-wider transition-all shadow-md shadow-adasa-dark/20 cursor-pointer"
+              >
+                <Plus size={16} /> Novo Documento
+              </button>
+            </>
+          ) : activeSubView === "events" ? (
+            <>
+              <button
+                onClick={() => setActiveSubView("projects")}
+                className="flex items-center gap-2 border-2 border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-slate-700 px-5 py-3 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer"
+              >
+                <FlaskConical size={16} /> Projetos PDI ({projects.length})
+              </button>
+              <button
+                onClick={handleOpenNewEvent}
+                className="flex items-center gap-2 bg-adasa-mid hover:bg-adasa-hover text-white px-5 py-3 rounded-xl text-xs font-black uppercase tracking-wider transition-all shadow-md shadow-adasa-dark/20 cursor-pointer"
+              >
+                <Plus size={16} /> Novo Evento PDI
+              </button>
+            </>
+          ) : (
+            <button
+              onClick={() => setActiveSubView("projects")}
+              className="flex items-center gap-2 border-2 border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-slate-700 px-5 py-3 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer"
+            >
+              <FlaskConical size={16} /> Projetos PDI ({projects.length})
+            </button>
           )}
         </div>
       </div>
 
       {/* Sub-view Tabs */}
       <div className="flex items-center gap-2 flex-wrap mb-6">
+        <button
+          onClick={() => setActiveSubView("presentation")}
+          className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer ${
+            activeSubView === "presentation"
+              ? "bg-adasa-dark text-white shadow-sm"
+              : "bg-slate-100 text-slate-600 hover:bg-slate-200/80"
+          }`}
+        >
+          <BookOpen size={15} />
+          Apresentação
+          {presentation && (
+            <span
+              className={`px-2 py-0.5 rounded-lg text-[10px] ${
+                activeSubView === "presentation"
+                  ? "bg-emerald-400/25 text-emerald-100"
+                  : "bg-emerald-100 text-emerald-700"
+              }`}
+            >
+              Ativo
+            </span>
+          )}
+        </button>
+
         <button
           onClick={() => setActiveSubView("projects")}
           className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer ${
@@ -1490,6 +2877,25 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
             }`}
           >
             {projects.length}
+          </span>
+        </button>
+
+        <button
+          onClick={() => setActiveSubView("documents")}
+          className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer ${
+            activeSubView === "documents"
+              ? "bg-adasa-dark text-white shadow-sm"
+              : "bg-slate-100 text-slate-600 hover:bg-slate-200/80"
+          }`}
+        >
+          <FileText size={15} />
+          Documentos
+          <span
+            className={`px-2 py-0.5 rounded-lg text-[10px] ${
+              activeSubView === "documents" ? "bg-white/20 text-white" : "bg-white text-slate-700"
+            }`}
+          >
+            {centralDocuments.length}
           </span>
         </button>
 
@@ -1530,76 +2936,52 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
             {teamMembers.length}
           </span>
         </button>
+
+        <button
+          onClick={() => setActiveSubView("video")}
+          className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer ${
+            activeSubView === "video"
+              ? "bg-adasa-dark text-white shadow-sm"
+              : "bg-slate-100 text-slate-600 hover:bg-slate-200/80"
+          }`}
+        >
+          <Video size={15} />
+          Vídeo Institucional
+          {institutionalVideo && (
+            <span
+              className={`px-2 py-0.5 rounded-lg text-[10px] ${
+                activeSubView === "video"
+                  ? "bg-emerald-400/25 text-emerald-100"
+                  : "bg-emerald-100 text-emerald-700"
+              }`}
+            >
+              Ativo
+            </span>
+          )}
+        </button>
+
+        <button
+          onClick={() => setActiveSubView("events")}
+          className={`px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer ${
+            activeSubView === "events"
+              ? "bg-adasa-dark text-white shadow-sm"
+              : "bg-slate-100 text-slate-600 hover:bg-slate-200/80"
+          }`}
+        >
+          <Calendar size={15} />
+          Eventos PDI
+          <span
+            className={`px-2 py-0.5 rounded-lg text-[10px] ${
+              activeSubView === "events" ? "bg-white/20 text-white" : "bg-white text-slate-700"
+            }`}
+          >
+            {events.length}
+          </span>
+        </button>
       </div>
 
       {activeSubView === "projects" ? (
         <>
-          {/* Compact KPI Strip */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-            <div className="bg-slate-50/80 border border-slate-200/80 rounded-2xl p-4">
-              <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">
-                Projetos Listados
-              </span>
-              <div className="text-2xl font-black text-slate-800 mt-1 tabular-nums">{kpiStats.total}</div>
-              <p className="text-[11px] text-slate-500 font-semibold mt-0.5">
-                {kpiStats.activeCount} em andamento • {kpiStats.doneCount} concluído(s)
-              </p>
-            </div>
-            <div className="bg-slate-50/80 border border-slate-200/80 rounded-2xl p-4">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">
-                  Recursos PDI Tarifa
-                </span>
-                <button
-                  onClick={() => setActiveSubView("cycles")}
-                  className="text-[10px] text-indigo-600 hover:text-indigo-800 font-bold cursor-pointer whitespace-nowrap"
-                >
-                  Ciclos →
-                </button>
-              </div>
-              <div
-                className="text-xl font-black text-slate-800 mt-1 truncate tabular-nums"
-                title={formatCurrencyBRL(kpiStats.totalPdiWithManagement)}
-              >
-                {formatCurrencyBRL(kpiStats.totalPdiWithManagement)}
-              </div>
-              <p className="text-[11px] text-slate-500 font-semibold mt-1 leading-snug tabular-nums">
-                Projetos: {formatCurrencyBRL(kpiStats.totalPdi)} · Gerenciamento:{" "}
-                {formatCurrencyBRL(kpiStats.totalManagementResource)}
-              </p>
-            </div>
-            <div className="bg-indigo-50/50 border border-indigo-200/70 rounded-2xl p-4">
-              <span className="text-[10px] font-black uppercase tracking-widest text-indigo-500">
-                Investimento Total
-              </span>
-              <div
-                className="text-xl font-black text-indigo-900 mt-1 truncate tabular-nums"
-                title={formatCurrencyBRL(kpiStats.totalGlobalWithManagement)}
-              >
-                {formatCurrencyBRL(kpiStats.totalGlobalWithManagement)}
-              </div>
-              <p className="text-[11px] text-indigo-600/80 font-semibold mt-1 leading-snug tabular-nums">
-                PDI: {formatCurrencyBRL(kpiStats.totalPdi)} · Gerenc.:{" "}
-                {formatCurrencyBRL(kpiStats.totalManagementResource)} · Parceiros:{" "}
-                {formatCurrencyBRL(kpiStats.totalPartner)}
-              </p>
-            </div>
-            <div className="bg-emerald-50/50 border border-emerald-200/70 rounded-2xl p-4">
-              <span className="text-[10px] font-black uppercase tracking-widest text-emerald-600">
-                Execução Física Média
-              </span>
-              <div className="text-2xl font-black text-emerald-800 mt-1 tabular-nums">
-                {kpiStats.avgExec.toFixed(1)}%
-              </div>
-              <div className="w-full h-1.5 bg-emerald-100 rounded-full mt-2 overflow-hidden">
-                <div
-                  className="h-full bg-emerald-500 rounded-full transition-all"
-                  style={{ width: `${Math.min(100, kpiStats.avgExec)}%` }}
-                />
-              </div>
-            </div>
-          </div>
-
           {/* Filters Bar */}
           <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6 bg-slate-50 border border-slate-200/80 rounded-2xl p-4">
             <div>
@@ -2519,6 +3901,1720 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
         </div>
       )}
 
+      {activeSubView === "video" && (() => {
+        const previewSourceUrl =
+          videoSourceMode === "link"
+            ? videoFormExternalUrl.trim()
+            : videoPreviewObjectUrl ||
+              (institutionalVideo?.source_type === "upload" ? institutionalVideo.url : "");
+        const previewEmbed = resolveInstitutionalVideoEmbed(videoSourceMode, previewSourceUrl);
+
+        return (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Form Column */}
+            <form
+              onSubmit={handleSaveInstitutionalVideo}
+              className="lg:col-span-6 bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-5"
+            >
+              <div className="flex items-start justify-between gap-3 pb-4 border-b border-slate-100">
+                <div>
+                  <h4 className="text-base font-black text-slate-800 flex items-center gap-2">
+                    <Video size={18} className="text-adasa-mid" />
+                    Vídeo Institucional do Programa PDI
+                  </h4>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Vincule um vídeo de apresentação do Programa PDI Adasa/Caesb. Ele será exibido no Painel PDI antes das resoluções relacionadas e dos boxes resumo.
+                  </p>
+                </div>
+                {institutionalVideo && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDeleteConfirm({
+                        type: "institutional_video",
+                        id: institutionalVideo.id,
+                        label: institutionalVideo.title || "Vídeo Institucional do Programa PDI",
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold transition-colors cursor-pointer shrink-0"
+                    title="Remover vídeo institucional do painel"
+                  >
+                    <Trash2 size={14} />
+                    Remover
+                  </button>
+                )}
+              </div>
+
+              {/* Source Mode Toggle */}
+              <div className="space-y-1.5">
+                <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest">
+                  Origem do Vídeo
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setVideoSourceMode("link")}
+                    className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                      videoSourceMode === "link"
+                        ? "bg-adasa-dark text-white border-adasa-dark shadow-sm"
+                        : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+                    }`}
+                  >
+                    <LinkIcon size={14} />
+                    Link Externo (YouTube / Vimeo / Drive)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVideoSourceMode("upload")}
+                    className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                      videoSourceMode === "upload"
+                        ? "bg-adasa-dark text-white border-adasa-dark shadow-sm"
+                        : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+                    }`}
+                  >
+                    <Upload size={14} />
+                    Enviar Arquivo de Vídeo
+                  </button>
+                </div>
+              </div>
+
+              {videoSourceMode === "link" ? (
+                <div className="space-y-1.5">
+                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest">
+                    URL do Vídeo *
+                  </label>
+                  <input
+                    type="url"
+                    required
+                    value={videoFormExternalUrl}
+                    onChange={(e) => setVideoFormExternalUrl(e.target.value)}
+                    placeholder="https://www.youtube.com/watch?v=... ou link do Vimeo / Google Drive / MP4"
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm text-slate-800 focus:border-indigo-500 focus:bg-white outline-none transition-all"
+                  />
+                  <p className="text-[11px] text-slate-400">
+                    Compatível com incorporação direta de links do YouTube, Vimeo, Google Drive ou arquivos de vídeo (.mp4 / .webm).
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest">
+                    Arquivo de Vídeo (MP4, WebM, MOV ou OGG · até 30 MB)
+                  </label>
+                  <label className="flex flex-col items-center justify-center gap-2 border-2 border-dashed border-slate-300 hover:border-adasa-mid hover:bg-indigo-50/30 rounded-2xl p-5 text-center transition-colors cursor-pointer">
+                    <Upload size={22} className="text-adasa-mid" />
+                    <span className="text-xs font-bold text-slate-700">
+                      {videoFormFile
+                        ? videoFormFile.name
+                        : institutionalVideo?.source_type === "upload" && institutionalVideo.file_name
+                        ? `Arquivo atual: ${institutionalVideo.file_name} (clique para substituir)`
+                        : "Clique para selecionar um arquivo de vídeo"}
+                    </span>
+                    <span className="text-[11px] text-slate-400">
+                      {videoFormFile
+                        ? formatFileSize(videoFormFile.size)
+                        : institutionalVideo?.source_type === "upload" && institutionalVideo.file_size
+                        ? formatFileSize(institutionalVideo.file_size)
+                        : "Recomendado: MP4 (H.264) em resolução 16:9"}
+                    </span>
+                    <input
+                      type="file"
+                      accept="video/mp4,video/webm,video/quicktime,video/ogg,.mp4,.webm,.mov,.ogg"
+                      onChange={handleSelectVideoFile}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest">
+                  Título de Exibição
+                </label>
+                <input
+                  type="text"
+                  value={videoFormTitle}
+                  onChange={(e) => setVideoFormTitle(e.target.value)}
+                  placeholder="Ex.: Apresentação Institucional — Programa PDI Adasa/Caesb"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm font-semibold text-slate-800 focus:border-indigo-500 focus:bg-white outline-none transition-all"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest">
+                  Descrição / Contexto (opcional)
+                </label>
+                <textarea
+                  rows={3}
+                  value={videoFormDescription}
+                  onChange={(e) => setVideoFormDescription(e.target.value)}
+                  placeholder="Breve descrição exibida junto ao vídeo no Painel PDI..."
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm text-slate-700 focus:border-indigo-500 focus:bg-white outline-none transition-all resize-y"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="submit"
+                  disabled={isSavingVideo}
+                  className="inline-flex items-center gap-2 bg-adasa-mid hover:bg-adasa-hover disabled:opacity-60 text-white px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider shadow-md shadow-adasa-dark/15 transition-all cursor-pointer"
+                >
+                  <Check size={15} />
+                  {isSavingVideo
+                    ? "Salvando..."
+                    : institutionalVideo
+                    ? "Atualizar Vídeo Institucional"
+                    : "Salvar Vídeo Institucional"}
+                </button>
+              </div>
+            </form>
+
+            {/* Live Preview Column */}
+            <div className="lg:col-span-6 bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
+              <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">
+                    Pré-visualização no Painel PDI
+                  </p>
+                  <h5 className="text-sm font-bold text-slate-800 truncate mt-0.5">
+                    {videoFormTitle.trim() || institutionalVideo?.title || "Vídeo Institucional do Programa PDI"}
+                  </h5>
+                </div>
+                {previewEmbed && (
+                  <span className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-100 text-[10px] font-bold shrink-0">
+                    {previewEmbed.provider}
+                  </span>
+                )}
+              </div>
+
+              <div className="p-5 space-y-3">
+                {previewEmbed ? (
+                  previewEmbed.kind === "iframe" ? (
+                    <div className="w-full aspect-video rounded-xl overflow-hidden bg-slate-950 border border-slate-200">
+                      <iframe
+                        src={previewEmbed.src}
+                        title={videoFormTitle.trim() || "Vídeo Institucional do Programa PDI"}
+                        className="w-full h-full border-0"
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                        allowFullScreen
+                      />
+                    </div>
+                  ) : previewEmbed.kind === "native" ? (
+                    <div className="w-full aspect-video rounded-xl overflow-hidden bg-slate-950 border border-slate-200">
+                      <video
+                        key={previewEmbed.src}
+                        src={previewEmbed.src}
+                        controls
+                        playsInline
+                        preload="metadata"
+                        className="w-full h-full object-contain"
+                      />
+                    </div>
+                  ) : (
+                    <div className="w-full aspect-video rounded-xl bg-slate-900 text-white flex flex-col items-center justify-center p-6 text-center gap-3 border border-slate-800">
+                      <Video size={34} className="text-adasa-light" />
+                      <p className="text-xs text-slate-300 max-w-sm">
+                        Este endereço externo não possui incorporação direta conhecida e será exibido com link para abertura em nova guia.
+                      </p>
+                      <a
+                        href={previewEmbed.src}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white text-adasa-dark text-xs font-bold hover:bg-slate-100 transition-colors"
+                      >
+                        <ExternalLink size={13} />
+                        Testar link externo
+                      </a>
+                    </div>
+                  )
+                ) : (
+                  <div className="w-full aspect-video rounded-xl border-2 border-dashed border-slate-200 bg-slate-50 flex flex-col items-center justify-center p-6 text-center gap-2">
+                    <Video size={34} className="text-slate-300" />
+                    <p className="text-xs font-bold text-slate-500">
+                      Nenhum vídeo institucional vinculado
+                    </p>
+                    <p className="text-[11px] text-slate-400 max-w-xs">
+                      Informe um link do YouTube, Vimeo, Google Drive ou envie um arquivo de vídeo ao lado para visualizar o player.
+                    </p>
+                  </div>
+                )}
+
+                {(videoFormDescription.trim() || institutionalVideo?.description) && (
+                  <p className="text-xs text-slate-600 leading-relaxed bg-slate-50 border border-slate-100 rounded-xl p-3.5">
+                    {videoFormDescription.trim() || institutionalVideo?.description}
+                  </p>
+                )}
+
+                {institutionalVideo?.updated_at && (
+                  <p className="text-[11px] text-slate-400">
+                    Última atualização:{" "}
+                    {new Date(institutionalVideo.updated_at).toLocaleString("pt-BR")}
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {activeSubView === "presentation" && (() => {
+        const previewParagraphs = parsePresentationParagraphs(presentationAbout);
+        const previewLines = parseResearchLinesItems(presentationResearchLines);
+        const hasAnyPreview = previewParagraphs.length > 0 || previewLines !== null;
+
+        return (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Form Column */}
+            <form
+              onSubmit={handleSavePresentation}
+              className="lg:col-span-6 bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-5"
+            >
+              <div className="pb-4 border-b border-slate-100">
+                <h4 className="text-base font-black text-slate-800 flex items-center gap-2">
+                  <BookOpen size={18} className="text-adasa-mid" />
+                  Apresentação do Programa PDI
+                </h4>
+                <p className="text-xs text-slate-500 mt-1">
+                  Cadastre o texto institucional de apresentação e as linhas de pesquisa do Programa PDI Adasa/Caesb. Essas informações serão exibidas em destaque no Painel PDI antes do Vídeo Institucional.
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest">
+                  Sobre o Programa
+                </label>
+                <textarea
+                  rows={8}
+                  value={presentationAbout}
+                  onChange={(e) => setPresentationAbout(e.target.value)}
+                  placeholder="Descreva o objetivo do Programa PDI Adasa/Caesb, sua importância para o saneamento básico do Distrito Federal, governança e benefícios esperados...&#10;&#10;Use linhas em branco para separar parágrafos."
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-800 leading-relaxed focus:border-indigo-500 focus:bg-white outline-none transition-all resize-y"
+                />
+                <p className="text-[11px] text-slate-400">
+                  Separe parágrafos com uma linha em branco para melhor leitura didática no painel.
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest">
+                  Linhas de Pesquisa
+                </label>
+                <textarea
+                  rows={8}
+                  value={presentationResearchLines}
+                  onChange={(e) => setPresentationResearchLines(e.target.value)}
+                  placeholder="Informe uma linha de pesquisa por linha (opcionalmente no formato Título: descrição). Exemplo:&#10;Gestão de Perdas e Eficiência Hídrica: desenvolvimento de tecnologias para micromedição e redução de perdas.&#10;Qualidade da Água e Saneamento: monitoramento de microcontaminantes e segurança hídrica."
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-800 leading-relaxed focus:border-indigo-500 focus:bg-white outline-none transition-all resize-y"
+                />
+                <p className="text-[11px] text-slate-400">
+                  Dica: escreva cada linha de pesquisa em uma nova linha (usando &ldquo;Título: descrição&rdquo; se desejar destaque no título) para exibição em tópicos numerados no Painel PDI.
+                </p>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-100">
+                {presentation?.updated_at ? (
+                  <span className="text-[11px] text-slate-400">
+                    Atualizado em {new Date(presentation.updated_at).toLocaleString("pt-BR")}
+                  </span>
+                ) : (
+                  <span />
+                )}
+                <button
+                  type="submit"
+                  disabled={isSavingPresentation}
+                  className="inline-flex items-center gap-2 bg-adasa-mid hover:bg-adasa-hover disabled:opacity-60 text-white px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider shadow-md shadow-adasa-dark/15 transition-all cursor-pointer"
+                >
+                  <Check size={15} />
+                  {isSavingPresentation
+                    ? "Salvando..."
+                    : presentation
+                    ? "Atualizar Apresentação"
+                    : "Salvar Apresentação"}
+                </button>
+              </div>
+            </form>
+
+            {/* Live Didactic Preview Column */}
+            <div className="lg:col-span-6 bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm">
+              <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-black uppercase tracking-widest text-slate-400">
+                    Pré-visualização no Painel PDI
+                  </p>
+                  <h5 className="text-sm font-bold text-slate-800 mt-0.5 flex items-center gap-1.5">
+                    <BookOpen size={15} className="text-adasa-dark" />
+                    Apresentação
+                  </h5>
+                </div>
+              </div>
+
+              <div className="p-5 space-y-5">
+                {!hasAnyPreview ? (
+                  <div className="rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50 px-6 py-12 text-center space-y-2">
+                    <BookOpen size={32} className="mx-auto text-slate-300" />
+                    <p className="text-xs font-bold text-slate-500">
+                      Nenhum conteúdo cadastrado ainda
+                    </p>
+                    <p className="text-[11px] text-slate-400 max-w-xs mx-auto">
+                      Preencha os campos &ldquo;Sobre o Programa&rdquo; e &ldquo;Linhas de Pesquisa&rdquo; ao lado para visualizar como a seção será apresentada no Painel PDI.
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    {previewParagraphs.length > 0 && (
+                      <div className="space-y-2.5">
+                        <div className="flex items-center gap-2">
+                          <span className="w-1 h-4 rounded-full bg-adasa-dark" />
+                          <h6 className="text-xs font-black uppercase tracking-wider text-adasa-dark">
+                            Sobre o Programa
+                          </h6>
+                        </div>
+                        <div className="space-y-2.5 pl-3">
+                          {previewParagraphs.map((paragraph, idx) => (
+                            <p
+                              key={idx}
+                              className={`text-xs leading-relaxed ${
+                                idx === 0 ? "text-slate-800 font-medium" : "text-slate-600"
+                              }`}
+                            >
+                              {paragraph}
+                            </p>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {previewLines && (
+                      <div className="bg-slate-50/90 border border-slate-200/80 rounded-2xl p-4 space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="p-1.5 rounded-lg bg-adasa-dark text-white">
+                              <FlaskConical size={13} />
+                            </span>
+                            <h6 className="text-xs font-black uppercase tracking-wider text-slate-800">
+                              Linhas de Pesquisa
+                            </h6>
+                          </div>
+                          {previewLines.mode === "list" && (
+                            <span className="px-2 py-0.5 rounded-full bg-white border border-slate-200 text-[10px] font-bold text-slate-600 tabular-nums">
+                              {previewLines.items.length}{" "}
+                              {previewLines.items.length === 1 ? "linha" : "linhas"}
+                            </span>
+                          )}
+                        </div>
+
+                        {previewLines.mode === "list" ? (
+                          <ol className="space-y-2">
+                            {previewLines.items.map((item, idx) => (
+                              <li
+                                key={idx}
+                                className="bg-white border border-slate-200/80 rounded-xl px-3.5 py-2.5 flex items-start gap-2.5"
+                              >
+                                <span className="w-6 h-6 rounded-lg bg-indigo-50 text-adasa-dark border border-indigo-100 text-[10px] font-black tabular-nums flex items-center justify-center shrink-0 mt-0.5">
+                                  {String(idx + 1).padStart(2, "0")}
+                                </span>
+                                <div className="min-w-0">
+                                  <p className="text-xs font-bold text-slate-800 leading-snug">
+                                    {item.title}
+                                  </p>
+                                  {item.detail && (
+                                    <p className="text-[11px] text-slate-600 leading-relaxed mt-0.5">
+                                      {item.detail}
+                                    </p>
+                                  )}
+                                </div>
+                              </li>
+                            ))}
+                          </ol>
+                        ) : (
+                          <div className="space-y-2">
+                            {previewLines.paragraphs.map((paragraph, idx) => (
+                              <p key={idx} className="text-xs text-slate-600 leading-relaxed">
+                                {paragraph}
+                              </p>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {activeSubView === "events" && (
+        <div className="space-y-5">
+          {/* Search & Summary Bar */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/80 border border-slate-200 rounded-2xl p-4">
+            <div className="relative flex-1 max-w-md">
+              <Search
+                size={15}
+                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+              />
+              <input
+                type="text"
+                value={eventSearchQuery}
+                onChange={(e) => setEventSearchQuery(e.target.value)}
+                placeholder="Buscar evento por nome, descrição ou data..."
+                className="w-full bg-white border border-slate-200 rounded-xl pl-10 pr-4 py-2 text-xs font-medium text-slate-700 focus:border-indigo-500 outline-none transition-all"
+              />
+            </div>
+            <div className="flex items-center gap-3 text-xs font-semibold text-slate-500">
+              <span>
+                <strong className="text-slate-800">{events.length}</strong>{" "}
+                {events.length === 1 ? "evento cadastrado" : "eventos cadastrados"}
+              </span>
+              <span className="text-slate-300">•</span>
+              <span>
+                <strong className="text-slate-800">
+                  {events.reduce((acc, ev) => acc + (ev.images?.length || 0), 0)}
+                </strong>{" "}
+                imagem(ns)
+              </span>
+            </div>
+          </div>
+
+          {filteredEvents.length === 0 ? (
+            <div className="bg-white border border-slate-200 rounded-2xl px-6 py-16 text-center space-y-3">
+              <Calendar size={38} className="mx-auto text-slate-300" />
+              <div className="space-y-1">
+                <p className="text-sm font-bold text-slate-600">
+                  {events.length === 0
+                    ? "Nenhum evento PDI cadastrado ainda."
+                    : "Nenhum evento encontrado para o filtro informado."}
+                </p>
+                <p className="text-xs text-slate-400">
+                  {events.length === 0
+                    ? 'Clique em "Novo Evento PDI" para cadastrar workshops, seminários, encontros e registros fotográficos do programa.'
+                    : "Tente ajustar os termos da busca."}
+                </p>
+              </div>
+              {events.length === 0 && (
+                <button
+                  type="button"
+                  onClick={handleOpenNewEvent}
+                  className="inline-flex items-center gap-2 bg-adasa-mid hover:bg-adasa-hover text-white px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all shadow-sm cursor-pointer"
+                >
+                  <Plus size={15} />
+                  Novo Evento PDI
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              {filteredEvents.map((ev) => {
+                const cover =
+                  ev.images?.find((img) => img.is_cover) ||
+                  (ev.cover_image_id ? ev.images?.find((img) => img.id === ev.cover_image_id) : null) ||
+                  ev.images?.[0] ||
+                  null;
+                const dateLabel = formatPdiEventDateRange(ev.start_date, ev.end_date);
+                return (
+                  <div
+                    key={ev.id}
+                    className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-sm hover:border-indigo-200 transition-all flex flex-col"
+                  >
+                    {cover ? (
+                      <div className="relative h-44 w-full bg-slate-100 overflow-hidden">
+                        <img
+                          src={cover.url}
+                          alt={cover.caption || ev.name}
+                          className="w-full h-full object-cover cursor-pointer hover:scale-105 transition-transform duration-300"
+                          onClick={() =>
+                            setLightboxImage({
+                              url: cover.url,
+                              file_name: cover.file_name,
+                              caption: cover.caption || ev.name,
+                            })
+                          }
+                        />
+                        <div className="absolute top-3 left-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-900/80 text-white text-[11px] font-bold backdrop-blur-xs">
+                          <Calendar size={12} />
+                          {dateLabel}
+                        </div>
+                        <div className="absolute top-3 right-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/90 text-slate-800 text-[11px] font-bold shadow-xs">
+                          <ImageIcon size={12} className="text-adasa-mid" />
+                          {ev.images.length}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="px-5 pt-4 flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 text-adasa-dark border border-indigo-100 text-[11px] font-bold">
+                          <Calendar size={12} />
+                          {dateLabel}
+                        </span>
+                        <span className="text-[11px] text-slate-400 font-medium inline-flex items-center gap-1">
+                          <ImageIcon size={12} />
+                          Sem imagens
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="p-5 flex-1 flex flex-col justify-between gap-4">
+                      <div className="space-y-2">
+                        <h4 className="text-base font-black text-slate-800 leading-snug">
+                          {ev.name}
+                        </h4>
+                        {ev.location && (
+                          <p className="text-xs font-semibold text-adasa-dark inline-flex items-center gap-1.5">
+                            <MapPin size={13} className="shrink-0" />
+                            <span>{ev.location}</span>
+                          </p>
+                        )}
+                        {ev.description ? (
+                          <p className="text-xs text-slate-600 leading-relaxed line-clamp-3 whitespace-pre-line">
+                            {ev.description}
+                          </p>
+                        ) : (
+                          <p className="text-xs text-slate-400 italic">Sem descrição informada.</p>
+                        )}
+                      </div>
+
+                      {ev.images && ev.images.length > 1 && (
+                        <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                          {ev.images.slice(0, 5).map((img) => (
+                            <button
+                              key={img.id}
+                              type="button"
+                              onClick={() =>
+                                setLightboxImage({
+                                  url: img.url,
+                                  file_name: img.file_name,
+                                  caption: img.caption || ev.name,
+                                })
+                              }
+                              className="w-12 h-9 rounded-lg overflow-hidden border border-slate-200 shrink-0 hover:border-adasa-mid transition-colors cursor-pointer"
+                            >
+                              <img
+                                src={img.url}
+                                alt={img.caption || img.file_name}
+                                className="w-full h-full object-cover"
+                              />
+                            </button>
+                          ))}
+                          {ev.images.length > 5 && (
+                            <span className="text-[10px] font-bold text-slate-500 px-1.5">
+                              +{ev.images.length - 5}
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="pt-3 border-t border-slate-100 flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditEvent(ev)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-indigo-50 hover:border-indigo-200 text-xs font-bold text-slate-700 hover:text-indigo-700 transition-colors cursor-pointer"
+                        >
+                          <Edit2 size={13} />
+                          Editar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDeleteConfirm({
+                              type: "event",
+                              id: ev.id,
+                              label: ev.name,
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-xs font-bold text-rose-700 transition-colors cursor-pointer"
+                        >
+                          <Trash2 size={13} />
+                          Excluir
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ==================== DOCUMENTOS PDI SUB-VIEW ==================== */}
+      {activeSubView === "documents" && (
+        <div className="space-y-5">
+          {/* Header + Search & Filters */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-4">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base font-black text-slate-800 uppercase tracking-tight flex items-center gap-2">
+                  <FileText size={18} className="text-adasa-mid" />
+                  Acervo Centralizado de Documentos do PDI
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Anexe revistas, apresentações, relatórios, vídeos e propostas autorizadas vinculando-os ao Programa PDI (Geral) ou a um projeto específico.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleOpenNewDocument}
+                className="inline-flex items-center gap-2 bg-adasa-mid hover:bg-adasa-hover text-white px-4 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider shadow-sm transition-colors cursor-pointer shrink-0 self-start md:self-auto"
+              >
+                <Plus size={15} />
+                Novo Documento
+              </button>
+            </div>
+
+            <div className="flex flex-col lg:flex-row lg:items-center gap-3 pt-3 border-t border-slate-100">
+              <div className="relative flex-1">
+                <Search
+                  size={15}
+                  className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                />
+                <input
+                  type="text"
+                  value={docSearchQuery}
+                  onChange={(e) => setDocSearchQuery(e.target.value)}
+                  placeholder="Buscar por título, descrição, nome do arquivo, tipo ou projeto..."
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-10 pr-4 py-2 text-xs text-slate-700 focus:bg-white focus:border-indigo-500 outline-none transition-all"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-xl">
+                  {(
+                    [
+                      { id: "TODOS", label: `Todos (${centralDocuments.length})` },
+                      {
+                        id: "program",
+                        label: `Programa (${centralDocuments.filter((d) => !d.project_id).length})`,
+                      },
+                      {
+                        id: "project",
+                        label: `Projetos (${centralDocuments.filter((d) => Boolean(d.project_id)).length})`,
+                      },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setDocScopeFilter(opt.id);
+                        if (opt.id === "program") setDocProjectFilter("TODOS");
+                      }}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                        docScopeFilter === opt.id
+                          ? "bg-white text-adasa-dark shadow-xs"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                <select
+                  aria-label="Filtrar por tipo de documento"
+                  value={docTypeFilter}
+                  onChange={(e) => setDocTypeFilter(e.target.value)}
+                  className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 outline-none focus:border-indigo-500 cursor-pointer"
+                >
+                  <option value="TODOS">Todos os tipos</option>
+                  {DOCUMENT_TYPE_OPTIONS.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                </select>
+
+                {docScopeFilter !== "program" && (
+                  <select
+                    aria-label="Filtrar por projeto"
+                    value={docProjectFilter}
+                    onChange={(e) => setDocProjectFilter(e.target.value)}
+                    className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 outline-none focus:border-indigo-500 cursor-pointer max-w-[230px]"
+                  >
+                    <option value="TODOS">Todos os projetos</option>
+                    {projects.map((p) => (
+                      <option key={p.id} value={String(p.id)}>
+                        [{p.cycle}] {p.project_name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* List of Documents */}
+          {filteredCentralDocuments.length === 0 ? (
+            <div className="bg-white border border-slate-200 rounded-2xl px-6 py-16 text-center space-y-3">
+              <FileText size={38} className="mx-auto text-slate-300" />
+              <div className="space-y-1">
+                <p className="text-sm font-bold text-slate-600">
+                  {centralDocuments.length === 0
+                    ? "Nenhum documento cadastrado ainda."
+                    : "Nenhum documento encontrado para os filtros aplicados."}
+                </p>
+                <p className="text-xs text-slate-400">
+                  {centralDocuments.length === 0
+                    ? 'Clique em "Novo Documento" para anexar revistas, apresentações, relatórios, vídeos ou propostas autorizadas.'
+                    : "Tente ajustar a busca ou limpar os filtros selecionados."}
+                </p>
+              </div>
+              {centralDocuments.length === 0 && (
+                <button
+                  type="button"
+                  onClick={handleOpenNewDocument}
+                  className="inline-flex items-center gap-2 bg-adasa-mid hover:bg-adasa-hover text-white px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider transition-all shadow-sm cursor-pointer"
+                >
+                  <Plus size={15} />
+                  Novo Documento
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="bg-white border border-slate-200 rounded-2xl shadow-sm divide-y divide-slate-100 overflow-hidden">
+              {filteredCentralDocuments.map((doc) => {
+                const meta = getDocumentCategoryMeta(doc.file_category);
+                const IconComp = meta.icon;
+                const isProgram = !doc.project_id;
+                const docTitle = doc.title?.trim() || "";
+                const docDesc = doc.description?.trim() || "";
+                const displayTitle = docTitle || docDesc || doc.file_name;
+                return (
+                  <div
+                    key={doc.id}
+                    className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4 hover:bg-slate-50/70 transition-colors"
+                  >
+                    <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                      {isSafeCoverImageUrl(doc.cover_image) ? (
+                        <div
+                          className={`rounded-xl overflow-hidden border border-slate-200 bg-slate-100 shrink-0 mt-0.5 ${
+                            doc.cover_format === "paisagem"
+                              ? "w-24 h-14"
+                              : "w-12 h-16"
+                          }`}
+                        >
+                          <img
+                            src={doc.cover_image}
+                            alt={displayTitle}
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                      ) : (
+                        <span className={`p-2.5 rounded-xl border shrink-0 mt-0.5 ${meta.color}`}>
+                          <IconComp size={18} />
+                        </span>
+                      )}
+                      <div className="min-w-0 space-y-1 flex-1">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] font-bold">
+                          {doc.document_type && (
+                            <span className="text-adasa-dark uppercase tracking-wide">
+                              {doc.document_type}
+                            </span>
+                          )}
+                          {doc.document_type && (
+                            <span aria-hidden="true" className="text-slate-300">
+                              ·
+                            </span>
+                          )}
+                          <span className={isProgram ? "text-emerald-700" : "text-indigo-700"}>
+                            {isProgram
+                              ? "Programa PDI (Geral)"
+                              : `${doc.project_cycle ? `${doc.project_cycle} — ` : ""}${doc.project_name || `Projeto #${doc.project_id}`}`}
+                          </span>
+                          {doc.publication_date && (
+                            <>
+                              <span aria-hidden="true" className="text-slate-300">
+                                ·
+                              </span>
+                              <span className="text-slate-500 font-semibold tabular-nums">
+                                Publicado em {formatIsoDateBR(doc.publication_date)}
+                              </span>
+                            </>
+                          )}
+                        </div>
+
+                        <p className="text-sm font-bold text-slate-900 leading-snug break-words">
+                          {displayTitle}
+                        </p>
+
+                        {docTitle && docDesc && (
+                          <p className="text-xs text-slate-600 leading-relaxed whitespace-pre-line">
+                            {docDesc}
+                          </p>
+                        )}
+
+                        <p className="text-xs text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <span className="truncate max-w-md">{doc.file_name}</span>
+                          <span aria-hidden="true" className="text-slate-300">
+                            ·
+                          </span>
+                          <span>{meta.label}</span>
+                          <span aria-hidden="true" className="text-slate-300">
+                            ·
+                          </span>
+                          <span>
+                            {doc.file_size
+                              ? formatFileSize(doc.file_size)
+                              : doc.external_url
+                              ? "Link externo"
+                              : "Arquivo"}
+                          </span>
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center flex-wrap gap-1.5 shrink-0">
+                      {isSafeExternalUrl(doc.url) && (
+                        <>
+                          <a
+                            href={doc.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-indigo-50 hover:border-indigo-200 text-xs font-bold text-slate-700 hover:text-adasa-dark transition-colors"
+                          >
+                            <ExternalLink size={13} />
+                            Abrir
+                          </a>
+                          {!doc.external_url && (
+                            <a
+                              href={`${doc.url}?download=1`}
+                              download={doc.file_name}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-xs font-bold text-slate-700 transition-colors"
+                            >
+                              <Download size={13} />
+                              Baixar
+                            </a>
+                          )}
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEditDocument(doc)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-indigo-50 hover:border-indigo-200 text-xs font-bold text-slate-700 hover:text-indigo-700 transition-colors cursor-pointer"
+                      >
+                        <Edit2 size={13} />
+                        Editar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDeleteConfirm({
+                            type: "media",
+                            id: doc.id,
+                            label: displayTitle,
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-xs font-bold text-rose-700 transition-colors cursor-pointer"
+                      >
+                        <Trash2 size={13} />
+                        Excluir
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ==================== CREATE / EDIT DOCUMENTO PDI MODAL ==================== */}
+      {isDocModalOpen && (
+        <div className="fixed inset-0 bg-slate-900/45 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl w-full max-w-3xl max-h-[92vh] overflow-y-auto p-6 sm:p-8 shadow-2xl relative">
+            <button
+              type="button"
+              onClick={() => setIsDocModalOpen(false)}
+              className="absolute top-6 right-6 text-slate-400 hover:text-slate-600 p-1.5 transition-colors cursor-pointer"
+            >
+              <X size={20} />
+            </button>
+
+            <h3 className="text-xl font-black text-slate-800 mb-1.5 uppercase tracking-tight flex items-center gap-2 pr-8">
+              <FileText size={20} className="text-adasa-mid shrink-0" />
+              {editingDocument ? "Editar Documento PDI" : "Novo Documento PDI"}
+            </h3>
+            <p className="text-xs text-slate-500 mb-6">
+              Vincule o documento ao Programa PDI (Geral) ou a um Projeto específico para exibição em ordem cronológica na aba Documentos do Painel PDI (e nos anexos do projeto).
+            </p>
+
+            <form onSubmit={handleSaveCentralDocument} className="space-y-4">
+              {/* Vínculo: Programa Geral vs Projeto Específico */}
+              <div>
+                <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1.5">
+                  Vínculo do Documento *
+                </label>
+                <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => setDocFormScope("program")}
+                    className={`py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                      docFormScope === "program"
+                        ? "bg-white text-adasa-dark shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    Programa PDI (Geral)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDocFormScope("project");
+                      if (!docFormProjectId && projects[0]) {
+                        setDocFormProjectId(String(projects[0].id));
+                      }
+                    }}
+                    className={`py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                      docFormScope === "project"
+                        ? "bg-white text-adasa-dark shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    Projeto Específico
+                  </button>
+                </div>
+              </div>
+
+              {docFormScope === "project" && (
+                <div>
+                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1.5">
+                    Projeto Vinculado *
+                  </label>
+                  <select
+                    required
+                    value={docFormProjectId}
+                    onChange={(e) => setDocFormProjectId(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm font-semibold text-slate-800 focus:border-indigo-500 focus:bg-white outline-none cursor-pointer"
+                  >
+                    <option value="">Selecione o projeto...</option>
+                    {projects.map((p) => (
+                      <option key={p.id} value={String(p.id)}>
+                        [{p.cycle}] {p.project_name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {/* Tipo e Data de Publicação */}
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
+                <div className="sm:col-span-7">
+                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1.5">
+                    Tipo de Documento *
+                  </label>
+                  <select
+                    required
+                    value={docFormType}
+                    onChange={(e) => setDocFormType(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-slate-800 focus:border-indigo-500 focus:bg-white outline-none cursor-pointer"
+                  >
+                    <option value="">Selecione...</option>
+                    {DOCUMENT_TYPE_OPTIONS.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="sm:col-span-5">
+                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1.5">
+                    Data Publicação
+                  </label>
+                  <input
+                    type="date"
+                    value={docFormPublicationDate}
+                    onChange={(e) => setDocFormPublicationDate(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-slate-800 focus:border-indigo-500 focus:bg-white outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* Título */}
+              <div>
+                <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1.5">
+                  Título do Documento *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={docFormTitle}
+                  onChange={(e) => setDocFormTitle(e.target.value)}
+                  placeholder="Ex.: Revista PDI Edição 2025 — 1° Ciclo"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm font-semibold text-slate-800 focus:border-indigo-500 focus:bg-white outline-none"
+                />
+              </div>
+
+              {/* Descrição (texto longo) */}
+              <div>
+                <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1.5">
+                  Descrição do Documento
+                </label>
+                <textarea
+                  rows={4}
+                  value={docFormDescription}
+                  onChange={(e) => setDocFormDescription(e.target.value)}
+                  placeholder="Descreva o conteúdo, escopo, principais temas ou resultados apresentados no documento..."
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm text-slate-800 leading-relaxed focus:border-indigo-500 focus:bg-white outline-none resize-y"
+                />
+              </div>
+
+              {/* Origem: Arquivo vs Link Externo */}
+              {editingDocument && !editingDocument.external_url && !docRemoveExistingFile ? (
+                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest">
+                      Arquivo Anexado
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDocRemoveExistingFile(true);
+                        setDocSourceMode("upload");
+                        setDocFormFile(null);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-rose-200 bg-white hover:bg-rose-50 text-xs font-bold text-rose-600 transition-colors cursor-pointer"
+                    >
+                      <Trash2 size={13} />
+                      Excluir arquivo e enviar outro
+                    </button>
+                  </div>
+                  <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 text-xs text-slate-700 flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-2 min-w-0 font-semibold truncate">
+                      <FileText size={15} className="text-adasa-mid shrink-0" />
+                      <span className="truncate">{editingDocument.file_name}</span>
+                    </span>
+                    {editingDocument.file_size > 0 && (
+                      <span className="text-slate-400 font-semibold shrink-0 tabular-nums">
+                        {formatFileSize(editingDocument.file_size)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="bg-slate-50/80 border border-slate-200 rounded-2xl p-4 space-y-3">
+                  {editingDocument && docRemoveExistingFile && !editingDocument.external_url && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2 text-xs text-amber-900">
+                      <span className="font-semibold">
+                        Arquivo anterior marcado para exclusão ({editingDocument.file_name}). Envie o novo arquivo ou informe um link externo.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDocRemoveExistingFile(false);
+                          setDocFormFile(null);
+                        }}
+                        className="text-xs font-bold text-adasa-dark hover:underline cursor-pointer shrink-0"
+                      >
+                        Manter arquivo atual
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-black text-slate-600 uppercase tracking-widest">
+                      {docRemoveExistingFile ? "Substituir arquivo por" : "Origem do Documento"}
+                    </span>
+                    <div className="inline-flex items-center gap-1 p-1 bg-white border border-slate-200 rounded-xl">
+                      <button
+                        type="button"
+                        onClick={() => setDocSourceMode("upload")}
+                        className={`px-3 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                          docSourceMode === "upload"
+                            ? "bg-adasa-dark text-white"
+                            : "text-slate-600 hover:text-slate-900"
+                        }`}
+                      >
+                        Enviar Arquivo
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDocSourceMode("link")}
+                        className={`px-3 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                          docSourceMode === "link"
+                            ? "bg-adasa-dark text-white"
+                            : "text-slate-600 hover:text-slate-900"
+                        }`}
+                      >
+                        Link Externo
+                      </button>
+                    </div>
+                  </div>
+
+                  {docSourceMode === "upload" ? (
+                    <div className="space-y-2">
+                      <label className="flex flex-col items-center justify-center gap-2 border-2 border-dashed border-slate-300 hover:border-adasa-mid bg-white rounded-xl p-5 cursor-pointer transition-colors text-center">
+                        <Upload size={20} className="text-adasa-mid" />
+                        <span className="text-xs font-bold text-slate-700">
+                          {docFormFile
+                            ? docFormFile.name
+                            : "Clique para selecionar PDF, Excel, PowerPoint ou Vídeo"}
+                        </span>
+                        <span className="text-[11px] text-slate-400">
+                          {docFormFile
+                            ? `${formatFileSize(docFormFile.size)} — clique para trocar`
+                            : "Tamanho máximo: 30 MB"}
+                        </span>
+                        <input
+                          type="file"
+                          accept=".pdf,.xls,.xlsx,.csv,.ppt,.pptx,.mp4,.webm,.mov,.ogg"
+                          onChange={handleSelectCentralDocFile}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <input
+                          type="text"
+                          value={docFormLinkName}
+                          onChange={(e) => setDocFormLinkName(e.target.value)}
+                          placeholder="Título curto do link"
+                          className="sm:col-span-2 bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-indigo-500"
+                        />
+                        <select
+                          value={docFormLinkCategory}
+                          onChange={(e) => setDocFormLinkCategory(e.target.value)}
+                          className="bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold text-slate-700 outline-none cursor-pointer"
+                        >
+                          <option value="pdf">PDF</option>
+                          <option value="powerpoint">PowerPoint</option>
+                          <option value="excel">Excel</option>
+                          <option value="video">Vídeo</option>
+                        </select>
+                      </div>
+                      <input
+                        type="url"
+                        required={docSourceMode === "link"}
+                        value={docFormLinkUrl}
+                        onChange={(e) => setDocFormLinkUrl(e.target.value)}
+                        placeholder="https://..."
+                        className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-xs font-semibold text-slate-800 outline-none focus:border-indigo-500"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Imagem de Capa (Upload / URL) e Orientação — Modelo Publicações */}
+              <div className="space-y-3 p-4 bg-slate-50/80 border border-slate-200/80 rounded-2xl">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <label className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                      <ImageIcon size={16} className="text-indigo-600" />
+                      Imagem da Capa
+                    </label>
+                    <p className="text-[11px] text-slate-500">
+                      Envie uma imagem em formato <strong>Retrato</strong> ou <strong>Paisagem</strong> para o documento.
+                    </p>
+                  </div>
+
+                  {/* Format Selector */}
+                  <div className="inline-flex bg-slate-200/80 p-1 rounded-xl gap-1 self-start sm:self-auto">
+                    <button
+                      type="button"
+                      onClick={() => setDocFormCoverFormat("retrato")}
+                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                        docFormCoverFormat === "retrato"
+                          ? "bg-white text-indigo-700 shadow-xs ring-1 ring-black/5"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      <Smartphone size={13} className="rotate-0" />
+                      <span>Retrato (Vertical)</span>
+                      {docFormCoverFormat === "retrato" && <Check size={12} className="text-indigo-600" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDocFormCoverFormat("paisagem")}
+                      className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                        docFormCoverFormat === "paisagem"
+                          ? "bg-white text-indigo-700 shadow-xs ring-1 ring-black/5"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      <Monitor size={13} />
+                      <span>Paisagem (Horizontal)</span>
+                      {docFormCoverFormat === "paisagem" && <Check size={12} className="text-indigo-600" />}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Specification Cards */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div
+                    onClick={() => setDocFormCoverFormat("retrato")}
+                    className={`p-3 rounded-xl border text-xs cursor-pointer transition-all ${
+                      docFormCoverFormat === "retrato"
+                        ? "bg-indigo-50/60 border-indigo-300 ring-2 ring-indigo-500/20"
+                        : "bg-white border-slate-200/90 hover:border-slate-300 opacity-75 hover:opacity-100"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between font-bold text-slate-800 mb-1">
+                      <span className="flex items-center gap-1.5">
+                        <span className="w-2.5 h-3.5 border-2 border-indigo-600 rounded-xs inline-block"></span>
+                        Formato Retrato
+                      </span>
+                      <span className="text-[10px] font-black uppercase px-1.5 py-0.5 rounded bg-indigo-100/80 text-indigo-700 font-mono">
+                        600 × 850 px
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 leading-snug">
+                      Proporção <strong>~3:4 ou A4</strong>. Recomendado para relatórios técnicos, revistas, livros e guias oficiais.
+                    </p>
+                  </div>
+
+                  <div
+                    onClick={() => setDocFormCoverFormat("paisagem")}
+                    className={`p-3 rounded-xl border text-xs cursor-pointer transition-all ${
+                      docFormCoverFormat === "paisagem"
+                        ? "bg-indigo-50/60 border-indigo-300 ring-2 ring-indigo-500/20"
+                        : "bg-white border-slate-200/90 hover:border-slate-300 opacity-75 hover:opacity-100"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between font-bold text-slate-800 mb-1">
+                      <span className="flex items-center gap-1.5">
+                        <span className="w-4 h-2.5 border-2 border-indigo-600 rounded-xs inline-block"></span>
+                        Formato Paisagem
+                      </span>
+                      <span className="text-[10px] font-black uppercase px-1.5 py-0.5 rounded bg-indigo-100/80 text-indigo-700 font-mono">
+                        1200 × 675 px
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 leading-snug">
+                      Proporção <strong>16:9 Widescreen</strong>. Recomendado para informativos, banners de divulgação, apresentações e infográficos.
+                    </p>
+                  </div>
+                </div>
+
+                {/* Input & Upload Controls */}
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <div className="relative flex-1">
+                    <input
+                      type="text"
+                      value={docFormCoverImage}
+                      onChange={(e) => setDocFormCoverImage(e.target.value)}
+                      placeholder="Insira URL ou faça upload ao lado (Ex: https://...)"
+                      className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20 text-xs font-medium text-slate-700 pr-10"
+                    />
+                    {docFormCoverImage && (
+                      <button
+                        type="button"
+                        onClick={() => setDocFormCoverImage("")}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-rose-600 transition-colors p-1 cursor-pointer"
+                        title="Remover imagem"
+                      >
+                        <X size={15} />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="sm:w-auto relative">
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleCentralDocCoverUpload}
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+                    />
+                    <div className="px-4 py-2.5 bg-adasa-mid hover:bg-adasa-hover text-white font-bold rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-colors text-xs shadow-xs">
+                      <Upload size={15} />
+                      <span>Carregar Arquivo</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Live Visual Preview */}
+                {isSafeCoverImageUrl(docFormCoverImage) && (
+                  <div className="p-3 bg-white border border-slate-200 rounded-xl flex flex-col sm:flex-row items-center gap-4">
+                    <div className="relative group shrink-0">
+                      {docFormCoverFormat === "retrato" ? (
+                        <div className="w-28 h-38 md:w-32 md:h-44 rounded-lg overflow-hidden border border-slate-200 shadow-sm bg-slate-900/5 relative">
+                          <img
+                            src={docFormCoverImage}
+                            alt="Prévia da Capa"
+                            className="w-full h-full object-cover"
+                          />
+                          <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/70 text-white text-[9px] font-bold font-mono">
+                            Retrato
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="w-56 h-32 md:w-64 md:h-36 rounded-lg overflow-hidden border border-slate-200 shadow-sm bg-slate-900/5 relative">
+                          <img
+                            src={docFormCoverImage}
+                            alt="Prévia da Capa"
+                            className="w-full h-full object-cover"
+                          />
+                          <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/70 text-white text-[9px] font-bold font-mono">
+                            Paisagem 16:9
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="text-xs text-slate-600 space-y-1.5 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-slate-800">
+                          Prévia da Capa ({docFormCoverFormat === "retrato" ? "Vertical" : "Horizontal"})
+                        </span>
+                        <span className="px-2 py-0.5 bg-indigo-50 text-indigo-700 font-extrabold rounded text-[10px]">
+                          {docFormCoverFormat === "retrato" ? "Proporção 3:4" : "Proporção 16:9"}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 leading-relaxed">
+                        A imagem será exibida na aba Documentos do Painel PDI com este enquadramento. Você pode alternar a orientação acima se desejar.
+                      </p>
+                      <div className="flex items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDocFormCoverFormat(docFormCoverFormat === "retrato" ? "paisagem" : "retrato")
+                          }
+                          className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 underline flex items-center gap-1 cursor-pointer"
+                        >
+                          Alternar para{" "}
+                          {docFormCoverFormat === "retrato" ? "Paisagem (Horizontal)" : "Retrato (Vertical)"}
+                        </button>
+                        <span className="text-slate-300">•</span>
+                        <button
+                          type="button"
+                          onClick={() => setDocFormCoverImage("")}
+                          className="text-[11px] font-bold text-rose-600 hover:text-rose-800 underline cursor-pointer"
+                        >
+                          Remover Capa
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setIsDocModalOpen(false)}
+                  className="px-4 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-bold text-slate-600 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingDocument}
+                  className="inline-flex items-center gap-2 bg-adasa-mid hover:bg-adasa-hover disabled:opacity-60 text-white px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider shadow-md shadow-adasa-dark/15 transition-all cursor-pointer"
+                >
+                  <Check size={15} />
+                  {isSavingDocument
+                    ? docUploadProgress || "Salvando..."
+                    : editingDocument
+                    ? "Atualizar Documento"
+                    : "Salvar Documento"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== CREATE / EDIT EVENTO PDI MODAL ==================== */}
+      {isEventModalOpen && (
+        <div className="fixed inset-0 bg-slate-900/45 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl w-full max-w-2xl max-h-[92vh] overflow-y-auto p-6 sm:p-8 shadow-2xl relative">
+            <button
+              type="button"
+              onClick={handleCloseEventModal}
+              className="absolute top-6 right-6 text-slate-400 hover:text-slate-600 p-1.5 transition-colors cursor-pointer"
+            >
+              <X size={20} />
+            </button>
+
+            <h3 className="text-xl font-black text-slate-800 mb-1.5 uppercase tracking-tight flex items-center gap-2 pr-8">
+              <Calendar size={20} className="text-adasa-mid shrink-0" />
+              {editingEventId !== null ? "Editar Evento PDI" : "Novo Evento PDI"}
+            </h3>
+            <p className="text-xs text-slate-500 mb-6">
+              Cadastre eventos, seminários, workshops e encontros realizados no âmbito do Programa PDI Adasa/Caesb. Eles serão exibidos na guia &ldquo;Eventos Realizados&rdquo; do Painel PDI.
+            </p>
+
+            <form onSubmit={handleSaveEvent} className="space-y-4">
+              <div>
+                <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1.5">
+                  Nome do Evento *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={eventFormName}
+                  onChange={(e) => setEventFormName(e.target.value)}
+                  placeholder="Ex.: I Seminário de Pesquisa, Desenvolvimento e Inovação Adasa/Caesb"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm font-semibold text-slate-800 focus:border-indigo-500 focus:bg-white outline-none transition-all"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1.5">
+                  Local
+                </label>
+                <input
+                  type="text"
+                  value={eventFormLocation}
+                  onChange={(e) => setEventFormLocation(e.target.value)}
+                  placeholder="Ex.: Auditório da Sede da Caesb — Águas Claras, Brasília/DF"
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm font-semibold text-slate-800 focus:border-indigo-500 focus:bg-white outline-none transition-all"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1.5">
+                    Data Início *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={eventFormStartDate}
+                    onChange={(e) => setEventFormStartDate(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm font-semibold text-slate-800 focus:border-indigo-500 focus:bg-white outline-none transition-all"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1.5">
+                    Data Fim
+                  </label>
+                  <input
+                    type="date"
+                    value={eventFormEndDate}
+                    min={eventFormStartDate || undefined}
+                    onChange={(e) => setEventFormEndDate(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-2.5 text-sm font-semibold text-slate-800 focus:border-indigo-500 focus:bg-white outline-none transition-all"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1.5">
+                  Descrição
+                </label>
+                <textarea
+                  rows={5}
+                  value={eventFormDescription}
+                  onChange={(e) => setEventFormDescription(e.target.value)}
+                  placeholder="Descreva os principais temas abordados, participantes, local e resultados do evento..."
+                  className="w-full bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm text-slate-700 leading-relaxed focus:border-indigo-500 focus:bg-white outline-none transition-all resize-y"
+                />
+              </div>
+
+              {/* Imagens do Evento */}
+              <div className="bg-slate-50/80 border border-slate-200 rounded-2xl p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div>
+                    <label className="text-[10px] font-black text-slate-600 uppercase tracking-widest flex items-center gap-1.5">
+                      <ImageIcon size={14} className="text-adasa-mid" />
+                      Imagens do Evento ({existingEventImages.length + pendingEventImages.length})
+                    </label>
+                    {existingEventImages.length + pendingEventImages.length > 0 && (
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Escolha a foto de capa que abrirá o evento em &ldquo;Eventos Realizados&rdquo;.
+                      </p>
+                    )}
+                  </div>
+                  <label className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-adasa-dark hover:bg-adasa-hover text-white text-[11px] font-bold transition-colors cursor-pointer">
+                    <Upload size={13} />
+                    Adicionar Imagens
+                    <input
+                      type="file"
+                      multiple
+                      accept="image/png,image/jpeg,image/gif,image/webp,.png,.jpg,.jpeg,.gif,.webp"
+                      onChange={handleEventImagesSelect}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                {existingEventImages.length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {existingEventImages.map((img) => {
+                      const dirty = (img.caption || "").trim() !== (originalEventImageCaptions[img.id] || "").trim();
+                      const isCover = selectedEventCoverKey === `existing:${img.id}`;
+                      return (
+                        <div
+                          key={img.id}
+                          className={`bg-white rounded-xl overflow-hidden flex flex-col border transition-all ${
+                            isCover
+                              ? "border-adasa-mid ring-2 ring-adasa-mid/25 shadow-sm"
+                              : "border-slate-200"
+                          }`}
+                        >
+                          <div className="relative aspect-video bg-slate-100">
+                            <img
+                              src={img.url}
+                              alt={img.caption || img.file_name}
+                              className="w-full h-full object-cover cursor-pointer"
+                              onClick={() =>
+                                setLightboxImage({
+                                  url: img.url,
+                                  file_name: img.file_name,
+                                  caption: img.caption,
+                                })
+                              }
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setSelectedEventCoverKey(`existing:${img.id}`)}
+                              className={`absolute top-2 left-2 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-bold transition-colors cursor-pointer shadow-xs ${
+                                isCover
+                                  ? "bg-amber-500 text-white"
+                                  : "bg-slate-900/75 hover:bg-adasa-dark text-white"
+                              }`}
+                              title={isCover ? "Imagem definida como capa" : "Definir como capa do evento"}
+                            >
+                              <Star size={11} className={isCover ? "fill-white" : ""} />
+                              {isCover ? "Capa do evento" : "Definir como capa"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDeleteConfirm({
+                                  type: "event_image",
+                                  id: img.id,
+                                  label: img.caption || img.file_name,
+                                })
+                              }
+                              className="absolute top-2 right-2 p-1.5 rounded-lg bg-rose-600/90 hover:bg-rose-700 text-white cursor-pointer"
+                              title="Remover imagem"
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+                          <div className="p-2.5 flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={img.caption || ""}
+                              onChange={(e) =>
+                                setExistingEventImages((prev) =>
+                                  prev.map((item) =>
+                                    item.id === img.id ? { ...item, caption: e.target.value } : item
+                                  )
+                                )
+                              }
+                              placeholder="Legenda da imagem (opcional)..."
+                              className="flex-1 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 text-[11px] text-slate-700 outline-none focus:border-indigo-500"
+                            />
+                            {dirty && (
+                              <button
+                                type="button"
+                                disabled={savingEventCaptionId === img.id}
+                                onClick={() => handleSaveEventImageCaption(img.id, img.caption || "")}
+                                className="p-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                                title="Salvar legenda"
+                              >
+                                <Check size={12} />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {pendingEventImages.length > 0 && (
+                  <div className="space-y-2">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-indigo-600">
+                      Novas imagens selecionadas (serão enviadas ao salvar)
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {pendingEventImages.map((item) => {
+                        const isCover = selectedEventCoverKey === `pending:${item.id}`;
+                        return (
+                          <div
+                            key={item.id}
+                            className={`bg-white rounded-xl overflow-hidden flex flex-col border transition-all ${
+                              isCover
+                                ? "border-adasa-mid ring-2 ring-adasa-mid/25 shadow-sm"
+                                : "border-indigo-200"
+                            }`}
+                          >
+                            <div className="relative aspect-video bg-slate-100">
+                              <img
+                                src={item.previewUrl}
+                                alt={item.file.name}
+                                className="w-full h-full object-cover"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setSelectedEventCoverKey(`pending:${item.id}`)}
+                                className={`absolute top-2 left-2 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-bold transition-colors cursor-pointer shadow-xs ${
+                                  isCover
+                                    ? "bg-amber-500 text-white"
+                                    : "bg-slate-900/75 hover:bg-adasa-dark text-white"
+                                }`}
+                                title={isCover ? "Imagem definida como capa" : "Definir como capa do evento"}
+                              >
+                                <Star size={11} className={isCover ? "fill-white" : ""} />
+                                {isCover ? "Capa do evento" : "Definir como capa"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleRemovePendingEventImage(item.id)}
+                                className="absolute top-2 right-2 p-1.5 rounded-lg bg-slate-900/80 hover:bg-rose-600 text-white cursor-pointer"
+                                title="Remover seleção"
+                              >
+                                <X size={12} />
+                              </button>
+                            </div>
+                            <div className="p-2.5">
+                              <input
+                                type="text"
+                                value={item.caption}
+                                onChange={(e) =>
+                                  setPendingEventImages((prev) =>
+                                    prev.map((p) =>
+                                      p.id === item.id ? { ...p, caption: e.target.value } : p
+                                    )
+                                  )
+                                }
+                                placeholder="Legenda da imagem (opcional)..."
+                                className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 text-[11px] text-slate-700 outline-none focus:border-indigo-500"
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {existingEventImages.length === 0 && pendingEventImages.length === 0 && (
+                  <p className="text-xs text-slate-400 text-center py-4">
+                    Nenhuma imagem adicionada. Clique em &ldquo;Adicionar Imagens&rdquo; para anexar fotos do evento (PNG, JPG, GIF ou WEBP).
+                  </p>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={handleCloseEventModal}
+                  className="px-4 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-bold text-slate-600 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingEvent}
+                  className="inline-flex items-center gap-2 bg-adasa-mid hover:bg-adasa-hover disabled:opacity-60 text-white px-5 py-2.5 rounded-xl text-xs font-black uppercase tracking-wider shadow-md shadow-adasa-dark/15 transition-all cursor-pointer"
+                >
+                  <Check size={15} />
+                  {isSavingEvent
+                    ? "Salvando..."
+                    : editingEventId !== null
+                    ? "Atualizar Evento"
+                    : "Salvar Evento"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* ==================== CREATE / EDIT CYCLE & MANAGEMENT RESOURCE MODAL ==================== */}
       {isCycleModalOpen && (
         <div className="fixed inset-0 bg-slate-900/45 backdrop-blur-sm z-50 flex items-center justify-center p-4">
@@ -3351,25 +6447,62 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
                   </p>
 
                   {isAddingExternalLink && (
-                    <div className="p-3 bg-white border border-indigo-200 rounded-xl space-y-2">
-                      <div className="grid grid-cols-3 gap-2">
+                    <div className="p-3 bg-white border border-indigo-200 rounded-xl space-y-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                         <input
                           type="text"
                           value={extLinkName}
                           onChange={(e) => setExtLinkName(e.target.value)}
                           placeholder="Nome do vídeo/documento"
-                          className="col-span-2 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold outline-none focus:border-indigo-500"
+                          className="sm:col-span-2 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold outline-none focus:border-indigo-500"
                         />
                         <select
                           value={extLinkCategory}
-                          onChange={(e) => setExtLinkCategory(e.target.value)}
+                          onChange={(e) => {
+                            const nextCat = e.target.value;
+                            setExtLinkCategory(nextCat);
+                            if (nextCat === "video") setExtLinkDocType("Vídeo");
+                            else if (nextCat === "powerpoint") setExtLinkDocType("Apresentação");
+                          }}
                           className="border border-slate-200 rounded-lg px-2 py-1.5 text-xs font-semibold outline-none cursor-pointer"
+                          title="Formato do link"
                         >
                           <option value="video">Vídeo</option>
                           <option value="pdf">PDF</option>
                           <option value="excel">Excel</option>
                           <option value="powerpoint">PowerPoint</option>
                         </select>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                        <div className="sm:col-span-5">
+                          <label className="block text-[9px] font-black text-slate-500 uppercase tracking-wider mb-1">
+                            Tipo de Documento
+                          </label>
+                          <select
+                            value={extLinkDocType}
+                            onChange={(e) => setExtLinkDocType(e.target.value)}
+                            className="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-700 outline-none focus:border-indigo-500 cursor-pointer bg-slate-50"
+                          >
+                            <option value="">Selecione o tipo...</option>
+                            {DOCUMENT_TYPE_OPTIONS.map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="sm:col-span-7">
+                          <label className="block text-[9px] font-black text-slate-500 uppercase tracking-wider mb-1">
+                            Descrição do Documento
+                          </label>
+                          <input
+                            type="text"
+                            value={extLinkDescription}
+                            onChange={(e) => setExtLinkDescription(e.target.value)}
+                            placeholder="Descreva para identificar este documento..."
+                            className="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-700 outline-none focus:border-indigo-500 bg-slate-50"
+                          />
+                        </div>
                       </div>
                       <div className="flex gap-2">
                         <input
@@ -3390,48 +6523,108 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
                     </div>
                   )}
 
-                  <div className="space-y-2 max-h-52 overflow-y-auto">
+                  <div className="space-y-2.5 max-h-96 overflow-y-auto pr-0.5">
                     {existingDocuments.map((doc) => {
                       const meta = getDocumentCategoryMeta(doc.file_category);
                       const IconComp = meta.icon;
+                      const orig = originalDocumentMeta[doc.id] || {
+                        document_type: "",
+                        description: "",
+                      };
+                      const isDirty =
+                        (doc.document_type || "").trim() !== orig.document_type.trim() ||
+                        (doc.description || "").trim() !== orig.description.trim();
                       return (
                         <div
                           key={doc.id}
-                          className="flex items-center justify-between gap-2 p-2.5 bg-white border border-slate-200 rounded-xl"
+                          className="p-3 bg-white border border-slate-200 rounded-xl space-y-2.5"
                         >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <span className={`p-1.5 rounded-lg border shrink-0 ${meta.color}`}>
-                              <IconComp size={14} />
-                            </span>
-                            <div className="min-w-0">
-                              <p className="text-xs font-bold text-slate-700 truncate">{doc.file_name}</p>
-                              <p className="text-[10px] text-slate-400 font-semibold">
-                                {meta.label} {doc.file_size ? `• ${formatFileSize(doc.file_size)}` : doc.external_url ? "• Link externo" : ""}
-                              </p>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span className={`p-1.5 rounded-lg border shrink-0 ${meta.color}`}>
+                                <IconComp size={14} />
+                              </span>
+                              <div className="min-w-0">
+                                <p className="text-xs font-bold text-slate-700 truncate">{doc.file_name}</p>
+                                <p className="text-[10px] text-slate-400 font-semibold">
+                                  {meta.label} {doc.file_size ? `• ${formatFileSize(doc.file_size)}` : doc.external_url ? "• Link externo" : ""}
+                                </p>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {isDirty && (
+                                <button
+                                  type="button"
+                                  disabled={savingDocumentMetaId === doc.id}
+                                  onClick={() => handleSaveSingleDocumentMeta(doc)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-[10px] font-bold cursor-pointer"
+                                  title="Salvar tipo e descrição"
+                                >
+                                  <Check size={11} />
+                                  {savingDocumentMetaId === doc.id ? "..." : "Salvar"}
+                                </button>
+                              )}
+                              {isSafeExternalUrl(doc.url) && (
+                                <a
+                                  href={doc.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="p-1 text-slate-400 hover:text-indigo-600"
+                                  title="Abrir"
+                                >
+                                  <ExternalLink size={13} />
+                                </a>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDeleteConfirm({ type: "media", id: doc.id, label: doc.file_name })
+                                }
+                                className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                                title="Excluir documento"
+                              >
+                                <Trash2 size={13} />
+                              </button>
                             </div>
                           </div>
-                          <div className="flex items-center gap-1 shrink-0">
-                            {isSafeExternalUrl(doc.url) && (
-                              <a
-                                href={doc.url}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="p-1 text-slate-400 hover:text-indigo-600"
-                                title="Abrir"
+                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-2 border-t border-slate-100">
+                            <div className="sm:col-span-5">
+                              <label className="block text-[9px] font-black text-slate-500 uppercase tracking-wider mb-1">
+                                Tipo de Documento
+                              </label>
+                              <select
+                                value={doc.document_type || ""}
+                                onChange={(e) =>
+                                  handleExistingDocumentMetaChange(doc.id, {
+                                    document_type: e.target.value,
+                                  })
+                                }
+                                className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 outline-none focus:border-indigo-500 focus:bg-white cursor-pointer"
                               >
-                                <ExternalLink size={13} />
-                              </a>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setDeleteConfirm({ type: "media", id: doc.id, label: doc.file_name })
-                              }
-                              className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
-                              title="Excluir documento"
-                            >
-                              <Trash2 size={13} />
-                            </button>
+                                <option value="">Selecione o tipo...</option>
+                                {DOCUMENT_TYPE_OPTIONS.map((opt) => (
+                                  <option key={opt} value={opt}>
+                                    {opt}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div className="sm:col-span-7">
+                              <label className="block text-[9px] font-black text-slate-500 uppercase tracking-wider mb-1">
+                                Descrição do Documento
+                              </label>
+                              <input
+                                type="text"
+                                value={doc.description || ""}
+                                onChange={(e) =>
+                                  handleExistingDocumentMetaChange(doc.id, {
+                                    description: e.target.value,
+                                  })
+                                }
+                                placeholder="Descrição para identificar o documento anexo..."
+                                className="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-[11px] text-slate-700 outline-none focus:border-indigo-500 focus:bg-white"
+                              />
+                            </div>
                           </div>
                         </div>
                       );
@@ -3440,44 +6633,136 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
                     {pendingDocuments.map((item) => (
                       <div
                         key={item.id}
-                        className="flex items-center justify-between gap-2 p-2.5 bg-indigo-50/50 border border-indigo-200 rounded-xl"
+                        className="p-3 bg-indigo-50/50 border border-indigo-200 rounded-xl space-y-2.5"
                       >
-                        <div className="min-w-0">
-                          <p className="text-xs font-bold text-indigo-900 truncate">{item.file.name}</p>
-                          <p className="text-[10px] text-indigo-600 font-semibold">
-                            Novo arquivo • {formatFileSize(item.file.size)}
-                          </p>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-indigo-900 truncate">{item.file.name}</p>
+                            <p className="text-[10px] text-indigo-600 font-semibold">
+                              Novo arquivo • {formatFileSize(item.file.size)}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPendingDocuments((prev) => prev.filter((x) => x.id !== item.id))
+                            }
+                            className="p-1 text-indigo-400 hover:text-rose-600 cursor-pointer shrink-0"
+                            title="Remover arquivo"
+                          >
+                            <X size={14} />
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setPendingDocuments((prev) => prev.filter((x) => x.id !== item.id))
-                          }
-                          className="p-1 text-indigo-400 hover:text-rose-600 cursor-pointer"
-                        >
-                          <X size={14} />
-                        </button>
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-2 border-t border-indigo-200/60">
+                          <div className="sm:col-span-5">
+                            <label className="block text-[9px] font-black text-indigo-700 uppercase tracking-wider mb-1">
+                              Tipo de Documento
+                            </label>
+                            <select
+                              value={item.document_type}
+                              onChange={(e) =>
+                                setPendingDocuments((prev) =>
+                                  prev.map((x) =>
+                                    x.id === item.id ? { ...x, document_type: e.target.value } : x
+                                  )
+                                )
+                              }
+                              className="w-full bg-white border border-indigo-200 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 outline-none focus:border-indigo-500 cursor-pointer"
+                            >
+                              <option value="">Selecione o tipo...</option>
+                              {DOCUMENT_TYPE_OPTIONS.map((opt) => (
+                                <option key={opt} value={opt}>
+                                  {opt}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="sm:col-span-7">
+                            <label className="block text-[9px] font-black text-indigo-700 uppercase tracking-wider mb-1">
+                              Descrição do Documento
+                            </label>
+                            <input
+                              type="text"
+                              value={item.description}
+                              onChange={(e) =>
+                                setPendingDocuments((prev) =>
+                                  prev.map((x) =>
+                                    x.id === item.id ? { ...x, description: e.target.value } : x
+                                  )
+                                )
+                              }
+                              placeholder="Descrição para identificar o documento anexo..."
+                              className="w-full bg-white border border-indigo-200 rounded-lg px-2.5 py-1.5 text-[11px] text-slate-700 outline-none focus:border-indigo-500"
+                            />
+                          </div>
+                        </div>
                       </div>
                     ))}
 
                     {pendingLinks.map((link) => (
                       <div
                         key={link.id}
-                        className="flex items-center justify-between gap-2 p-2.5 bg-indigo-50/50 border border-indigo-200 rounded-xl"
+                        className="p-3 bg-indigo-50/50 border border-indigo-200 rounded-xl space-y-2.5"
                       >
-                        <div className="min-w-0">
-                          <p className="text-xs font-bold text-indigo-900 truncate">{link.file_name}</p>
-                          <p className="text-[10px] text-indigo-600 font-semibold truncate">{link.external_url}</p>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-indigo-900 truncate">{link.file_name}</p>
+                            <p className="text-[10px] text-indigo-600 font-semibold truncate">{link.external_url}</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPendingLinks((prev) => prev.filter((x) => x.id !== link.id))
+                            }
+                            className="p-1 text-indigo-400 hover:text-rose-600 cursor-pointer shrink-0"
+                            title="Remover link"
+                          >
+                            <X size={14} />
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setPendingLinks((prev) => prev.filter((x) => x.id !== link.id))
-                          }
-                          className="p-1 text-indigo-400 hover:text-rose-600 cursor-pointer"
-                        >
-                          <X size={14} />
-                        </button>
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-2 border-t border-indigo-200/60">
+                          <div className="sm:col-span-5">
+                            <label className="block text-[9px] font-black text-indigo-700 uppercase tracking-wider mb-1">
+                              Tipo de Documento
+                            </label>
+                            <select
+                              value={link.document_type}
+                              onChange={(e) =>
+                                setPendingLinks((prev) =>
+                                  prev.map((x) =>
+                                    x.id === link.id ? { ...x, document_type: e.target.value } : x
+                                  )
+                                )
+                              }
+                              className="w-full bg-white border border-indigo-200 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 outline-none focus:border-indigo-500 cursor-pointer"
+                            >
+                              <option value="">Selecione o tipo...</option>
+                              {DOCUMENT_TYPE_OPTIONS.map((opt) => (
+                                <option key={opt} value={opt}>
+                                  {opt}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="sm:col-span-7">
+                            <label className="block text-[9px] font-black text-indigo-700 uppercase tracking-wider mb-1">
+                              Descrição do Documento
+                            </label>
+                            <input
+                              type="text"
+                              value={link.description}
+                              onChange={(e) =>
+                                setPendingLinks((prev) =>
+                                  prev.map((x) =>
+                                    x.id === link.id ? { ...x, description: e.target.value } : x
+                                  )
+                                )
+                              }
+                              placeholder="Descrição para identificar o documento anexo..."
+                              className="w-full bg-white border border-indigo-200 rounded-lg px-2.5 py-1.5 text-[11px] text-slate-700 outline-none focus:border-indigo-500"
+                            />
+                          </div>
+                        </div>
                       </div>
                     ))}
 
@@ -3838,9 +7123,19 @@ export function PdiProjectsTab({ showToast }: PdiProjectsTabProps) {
                               <span className={`p-2 rounded-xl border shrink-0 ${meta.color}`}>
                                 <IconComp size={15} />
                               </span>
-                              <div className="min-w-0">
-                                <p className="text-xs font-bold text-slate-800 truncate">{doc.file_name}</p>
-                                <p className="text-[10px] text-slate-400 font-semibold">
+                              <div className="min-w-0 space-y-0.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {doc.document_type && (
+                                    <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-adasa-dark border border-indigo-100 text-[10px] font-bold">
+                                      {doc.document_type}
+                                    </span>
+                                  )}
+                                  <p className="text-xs font-bold text-slate-800 truncate">
+                                    {doc.description?.trim() || doc.file_name}
+                                  </p>
+                                </div>
+                                <p className="text-[10px] text-slate-400 font-semibold truncate">
+                                  {doc.description?.trim() ? `${doc.file_name} • ` : ""}
                                   {meta.label} {doc.file_size ? `• ${formatFileSize(doc.file_size)}` : "• Link externo"}
                                 </p>
                               </div>
