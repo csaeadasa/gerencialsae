@@ -309,6 +309,156 @@ function PdiDocumentCoverThumb({
   );
 }
 
+function PdiDocumentListItem({
+  doc,
+  onPreviewCover,
+}: {
+  doc: PdiCentralDocument;
+  onPreviewCover: (url: string, title: string) => void;
+}) {
+  const isExternalLink = Boolean(doc.external_url);
+  const href = doc.external_url || doc.url;
+  const safeHref = isSafeUrl(href);
+  const downloadHref = !isExternalLink && doc.url ? `${doc.url}?download=1` : "";
+  const safeDownload = !isExternalLink && isSafeUrl(downloadHref);
+  const docTitle = doc.title?.trim() || "";
+  const docType = doc.document_type?.trim() || "";
+  const docDesc = doc.description?.trim() || "";
+  const primaryTitle = docTitle || docDesc || doc.file_name;
+  const sizeText = !isExternalLink ? formatFileSize(doc.file_size) : "";
+  const formatLabel = isExternalLink
+    ? "Link externo"
+    : doc.file_category
+    ? doc.file_category.toUpperCase()
+    : "";
+  const isVideoDoc =
+    docType.toLowerCase() === "vídeo" ||
+    docType.toLowerCase() === "video" ||
+    doc.file_category === "video";
+  const { dateText, isPublication } = getDocumentDisplayDate(doc);
+
+  const metaParts = [
+    primaryTitle !== doc.file_name ? doc.file_name : "",
+    formatLabel,
+    sizeText,
+  ].filter(Boolean);
+
+  return (
+    <div className="px-5 py-5 flex flex-col lg:flex-row lg:items-center justify-between gap-5 hover:bg-slate-50/70 transition-colors">
+      <div className="flex items-start gap-4 sm:gap-5 min-w-0 flex-1">
+        <div className="hidden sm:flex flex-col items-end justify-center w-24 shrink-0 pt-1 text-right">
+          <span className="text-xs font-bold text-slate-800 tabular-nums">
+            {dateText}
+          </span>
+          <span className="text-[10px] font-medium text-slate-400">
+            {isPublication ? "Publicação" : "Cadastro"}
+          </span>
+        </div>
+
+        <div className="flex flex-col sm:flex-row items-start gap-4 sm:gap-5 min-w-0 flex-1">
+          <PdiDocumentCoverThumb
+            coverUrl={doc.cover_image}
+            coverFormat={doc.cover_format}
+            title={primaryTitle}
+            fallbackIcon={
+              isVideoDoc ? (
+                <Video size={16} />
+              ) : isExternalLink ? (
+                <Link2 size={16} />
+              ) : (
+                <FileText size={16} />
+              )
+            }
+            onPreview={onPreviewCover}
+          />
+
+          <div className="min-w-0 space-y-2 flex-1 pt-0.5">
+            <div className="flex items-center gap-2 sm:hidden text-[11px] font-semibold text-slate-500 tabular-nums">
+              <Calendar size={12} className="text-adasa-dark" />
+              <span>
+                {isPublication ? "Publicado em" : "Cadastrado em"} {dateText}
+              </span>
+            </div>
+
+            {docType && (
+              <div>
+                <span
+                  className={`inline-flex items-center px-2.5 py-0.5 rounded-md border text-[11px] font-extrabold uppercase tracking-wider ${getDocumentTypeBadgeStyle(
+                    docType
+                  )}`}
+                >
+                  {docType}
+                </span>
+              </div>
+            )}
+
+            {safeHref ? (
+              <a
+                href={href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-base font-bold text-slate-900 hover:text-adasa-dark hover:underline inline-flex items-center gap-1.5 break-words leading-snug"
+              >
+                <span>{primaryTitle}</span>
+                <ExternalLink size={13} className="opacity-70 shrink-0" />
+              </a>
+            ) : (
+              <p className="text-base font-bold text-slate-900 break-words leading-snug">
+                {primaryTitle}
+              </p>
+            )}
+
+            {docTitle && docDesc && (
+              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed whitespace-pre-line">
+                {docDesc}
+              </p>
+            )}
+
+            {metaParts.length > 0 && (
+              <p className="text-xs text-slate-500 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 pt-0.5">
+                {metaParts.map((part, idx) => (
+                  <React.Fragment key={`${doc.id}-meta-${idx}`}>
+                    {idx > 0 && (
+                      <span aria-hidden="true" className="text-slate-300">
+                        ·
+                      </span>
+                    )}
+                    <span className="truncate max-w-[320px]">{part}</span>
+                  </React.Fragment>
+                ))}
+              </p>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-2 shrink-0 self-end lg:self-center">
+        {safeHref && (
+          <a
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-indigo-50 hover:border-indigo-200 text-xs font-bold text-adasa-dark transition-colors"
+          >
+            <ExternalLink size={12} />
+            Abrir
+          </a>
+        )}
+        {safeDownload && (
+          <a
+            href={downloadHref}
+            download={doc.file_name}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 transition-colors"
+          >
+            <Download size={12} />
+            Baixar
+          </a>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function PdiDashboardTab({
   showToast,
 }: PdiDashboardTabProps) {
@@ -2292,184 +2442,179 @@ export function PdiDashboardTab({
                         </div>
                       )}
                     </div>
-
-                    {/* Anexos (Resolução do Ciclo, Documentos e Acervo Fotográfico) */}
-                    {(() => {
-                      const cycleResolution =
-                        project.cycle_resolution || cycleResolutionMap.get(project.cycle) || null;
-                      const hasImages = Boolean(project.images && project.images.length > 0);
-                      const hasDocuments = Boolean(project.documents && project.documents.length > 0);
-                      if (!cycleResolution && !hasImages && !hasDocuments) return null;
-
-                      const resolutionTitle = cycleResolution
-                        ? formatPdiResolutionTitle(cycleResolution)
-                        : "";
-                      const resolutionHasSafeLink = cycleResolution
-                        ? isSafeUrl(cycleResolution.link)
-                        : false;
-
-                      return (
-                        <div className="pt-5 border-t border-slate-100 space-y-3">
-                          <h5 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                            <Paperclip size={15} className="text-adasa-dark" />
-                            Anexos
-                          </h5>
-
-                          {(cycleResolution || hasDocuments) && (
-                            <div className="divide-y divide-slate-100 border-t border-slate-100">
-                              {cycleResolution && (
-                                <div className="py-2.5 flex items-center justify-between gap-3 text-xs">
-                                  <div
-                                    className="inline-flex items-start gap-2 text-slate-700 min-w-0"
-                                    title={cycleResolution.ementa || resolutionTitle}
-                                  >
-                                    <FileText size={14} className="text-adasa-dark shrink-0 mt-0.5" />
-                                    <div className="min-w-0">
-                                      <p className="font-semibold text-slate-900 truncate">
-                                        {resolutionTitle}
-                                      </p>
-                                      <p className="text-[11px] text-slate-500 truncate">
-                                        Resolução de aprovação do {project.cycle}
-                                      </p>
-                                    </div>
-                                  </div>
-                                  <div className="flex items-center gap-3 shrink-0">
-                                    {resolutionHasSafeLink ? (
-                                      <a
-                                        href={cycleResolution.link}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="inline-flex items-center gap-1 font-semibold text-adasa-dark hover:underline shrink-0"
-                                      >
-                                        Abrir
-                                        <ExternalLink size={12} />
-                                      </a>
-                                    ) : (
-                                      <button
-                                        type="button"
-                                        onClick={() => setSelectedResolution(cycleResolution)}
-                                        className="inline-flex items-center gap-1 font-semibold text-adasa-dark hover:underline shrink-0 cursor-pointer"
-                                      >
-                                        Ver resolução
-                                        <Eye size={12} />
-                                      </button>
-                                    )}
-                                  </div>
-                                </div>
-                              )}
-
-                              {hasDocuments &&
-                                project.documents.map((doc) => {
-                                  const href = doc.external_url || doc.url;
-                                  const safe = isSafeUrl(href);
-                                  const docTitle = doc.title?.trim() || "";
-                                  const docType = doc.document_type?.trim() || "";
-                                  const docDesc = doc.description?.trim() || "";
-                                  const primaryTitle = docTitle || docDesc || doc.file_name;
-                                  return (
-                                    <div
-                                      key={doc.id}
-                                      className="py-2.5 flex items-start justify-between gap-3 text-xs"
-                                    >
-                                      <div className="flex items-start gap-2 min-w-0">
-                                        <FileText size={14} className="text-adasa-dark shrink-0 mt-0.5" />
-                                        <div className="min-w-0 space-y-0.5">
-                                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                                            {docType && (
-                                              <span className="font-bold text-adasa-dark">
-                                                {docType}
-                                              </span>
-                                            )}
-                                            {docType && (
-                                              <span aria-hidden="true" className="text-slate-300">
-                                                ·
-                                              </span>
-                                            )}
-                                            <span className="font-semibold text-slate-800 break-words">
-                                              {primaryTitle}
-                                            </span>
-                                          </div>
-                                          {docTitle && docDesc && (
-                                            <p className="text-[11px] text-slate-600 leading-relaxed whitespace-pre-line">
-                                              {docDesc}
-                                            </p>
-                                          )}
-                                          {(primaryTitle !== doc.file_name || doc.publication_date) && (
-                                            <p className="text-[11px] text-slate-500 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                                              {doc.publication_date && (
-                                                <span className="tabular-nums">
-                                                  Publicado em {formatIsoDateBR(doc.publication_date)}
-                                                </span>
-                                              )}
-                                              {doc.publication_date && primaryTitle !== doc.file_name && (
-                                                <span aria-hidden="true" className="text-slate-300">
-                                                  ·
-                                                </span>
-                                              )}
-                                              {primaryTitle !== doc.file_name && (
-                                                <span className="truncate">{doc.file_name}</span>
-                                              )}
-                                            </p>
-                                          )}
-                                        </div>
-                                      </div>
-                                      {safe && (
-                                        <a
-                                          href={href}
-                                          target="_blank"
-                                          rel="noopener noreferrer"
-                                          className="inline-flex items-center gap-1 font-semibold text-adasa-dark hover:underline shrink-0 mt-0.5"
-                                        >
-                                          Abrir
-                                          <ExternalLink size={12} />
-                                        </a>
-                                      )}
-                                    </div>
-                                  );
-                                })}
-                            </div>
-                          )}
-
-                          {hasImages && (
-                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-1">
-                              {project.images.map((img) => {
-                                const captionLabel = img.caption?.trim() || img.file_name;
-                                return (
-                                  <button
-                                    key={img.id}
-                                    type="button"
-                                    onClick={() =>
-                                      setLightboxImage({ url: img.url, title: captionLabel })
-                                    }
-                                    className="group rounded-xl overflow-hidden border border-slate-200 bg-white hover:border-adasa-mid/50 transition-colors cursor-pointer text-left flex flex-col"
-                                  >
-                                    <div className="relative aspect-video w-full bg-slate-100 overflow-hidden">
-                                      <img
-                                        src={img.url}
-                                        alt={captionLabel}
-                                        referrerPolicy="no-referrer"
-                                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
-                                      />
-                                    </div>
-                                    {img.caption?.trim() && (
-                                      <p
-                                        className="px-2.5 py-1.5 text-[11px] font-medium text-slate-700 line-clamp-2 border-t border-slate-100"
-                                        title={img.caption}
-                                      >
-                                        {img.caption}
-                                      </p>
-                                    )}
-                                    <span className="sr-only">Ampliar {captionLabel}</span>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })()}
                   </div>
                 </div>
+
+                {/* Anexos em largura total (Resolução do Ciclo, Documentos e Acervo Fotográfico) */}
+                {(() => {
+                  const cycleResolution =
+                    project.cycle_resolution || cycleResolutionMap.get(project.cycle) || null;
+                  const hasImages = Boolean(project.images && project.images.length > 0);
+                  const sortedProjectDocs = project.documents && project.documents.length > 0
+                    ? [...project.documents].sort((a, b) =>
+                        compareDocumentsChronologically(a, b, "desc")
+                      )
+                    : [];
+                  const hasDocuments = sortedProjectDocs.length > 0;
+                  if (!cycleResolution && !hasImages && !hasDocuments) return null;
+
+                  const resolutionTitle = cycleResolution
+                    ? formatPdiResolutionTitle(cycleResolution)
+                    : "";
+                  const resolutionHasSafeLink = cycleResolution
+                    ? isSafeUrl(cycleResolution.link)
+                    : false;
+
+                  const summaryParts = [
+                    cycleResolution ? "1 resolução" : "",
+                    hasDocuments
+                      ? `${sortedProjectDocs.length} ${
+                          sortedProjectDocs.length === 1 ? "documento" : "documentos"
+                        }`
+                      : "",
+                    hasImages
+                      ? `${project.images.length} ${
+                          project.images.length === 1 ? "foto" : "fotos"
+                        }`
+                      : "",
+                  ].filter(Boolean);
+
+                  return (
+                    <div className="border-t border-slate-100">
+                      <div className="px-6 py-3.5 bg-slate-50/70 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
+                        <h5 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                          <Paperclip size={15} className="text-adasa-dark shrink-0" />
+                          <span>Anexos</span>
+                        </h5>
+                        {summaryParts.length > 0 && (
+                          <p className="text-xs font-medium text-slate-500">
+                            {summaryParts.join(" · ")}
+                          </p>
+                        )}
+                      </div>
+
+                      {(cycleResolution || hasDocuments) && (
+                        <div className="divide-y divide-slate-100">
+                          {cycleResolution && (
+                            <div className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-50/70 transition-colors">
+                              <div className="flex items-start gap-4 sm:gap-5 min-w-0 flex-1">
+                                <div className="hidden sm:flex flex-col items-end justify-center w-24 shrink-0 pt-0.5 text-right">
+                                  <span className="text-xs font-bold text-slate-800">
+                                    {project.cycle}
+                                  </span>
+                                  <span className="text-[10px] font-medium text-slate-400">
+                                    Normativo
+                                  </span>
+                                </div>
+
+                                <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                                  <span className="p-2 rounded-xl bg-indigo-50 text-adasa-dark border border-indigo-100 shrink-0 mt-0.5 inline-flex items-center justify-center">
+                                    <FileText size={16} />
+                                  </span>
+                                  <div
+                                    className="min-w-0 space-y-1 flex-1"
+                                    title={cycleResolution.ementa || resolutionTitle}
+                                  >
+                                    <div>
+                                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-md border text-[11px] font-extrabold uppercase tracking-wider bg-indigo-100 text-indigo-800 border-indigo-200">
+                                        Resolução
+                                      </span>
+                                    </div>
+                                    <p className="text-sm sm:text-base font-bold text-slate-900 leading-snug">
+                                      {resolutionTitle}
+                                    </p>
+                                    <p className="text-xs text-slate-600">
+                                      Resolução de aprovação do {project.cycle}
+                                      {cycleResolution.ementa ? ` · ${cycleResolution.ementa}` : ""}
+                                    </p>
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                                {resolutionHasSafeLink ? (
+                                  <a
+                                    href={cycleResolution.link}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-indigo-50 hover:border-indigo-200 text-xs font-bold text-adasa-dark transition-colors"
+                                  >
+                                    <ExternalLink size={12} />
+                                    Abrir
+                                  </a>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setSelectedResolution(cycleResolution)}
+                                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-indigo-50 hover:border-indigo-200 text-xs font-bold text-adasa-dark transition-colors cursor-pointer"
+                                  >
+                                    <Eye size={12} />
+                                    Ver resolução
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          )}
+
+                          {hasDocuments &&
+                            sortedProjectDocs.map((doc) => (
+                              <PdiDocumentListItem
+                                key={doc.id}
+                                doc={doc}
+                                onPreviewCover={(url, title) => setLightboxImage({ url, title })}
+                              />
+                            ))}
+                        </div>
+                      )}
+
+                      {hasImages && (
+                        <div
+                          className={`p-6 space-y-3 ${
+                            cycleResolution || hasDocuments ? "border-t border-slate-100" : ""
+                          }`}
+                        >
+                          <p className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                            <ImageIcon size={14} className="text-adasa-dark" />
+                            Acervo Fotográfico ({project.images.length})
+                          </p>
+                          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                            {project.images.map((img) => {
+                              const captionLabel = img.caption?.trim() || img.file_name;
+                              return (
+                                <button
+                                  key={img.id}
+                                  type="button"
+                                  onClick={() =>
+                                    setLightboxImage({ url: img.url, title: captionLabel })
+                                  }
+                                  className="group rounded-xl overflow-hidden border border-slate-200 bg-white hover:border-adasa-mid/50 transition-colors cursor-pointer text-left flex flex-col"
+                                >
+                                  <div className="relative aspect-video w-full bg-slate-100 overflow-hidden">
+                                    <img
+                                      src={img.url}
+                                      alt={captionLabel}
+                                      referrerPolicy="no-referrer"
+                                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                                    />
+                                  </div>
+                                  {img.caption?.trim() && (
+                                    <p
+                                      className="px-2.5 py-1.5 text-[11px] font-medium text-slate-700 line-clamp-2 border-t border-slate-100"
+                                      title={img.caption}
+                                    >
+                                      {img.caption}
+                                    </p>
+                                  )}
+                                  <span className="sr-only">Ampliar {captionLabel}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             ))}
           </div>
@@ -2766,152 +2911,13 @@ export function PdiDashboardTab({
           selectedDocType !== "TODOS" ||
           docSearchQuery.trim().length > 0;
 
-        const renderDocumentRow = (doc: PdiCentralDocument) => {
-          const isExternalLink = Boolean(doc.external_url);
-          const href = doc.external_url || doc.url;
-          const safeHref = isSafeUrl(href);
-          const downloadHref = !isExternalLink && doc.url ? `${doc.url}?download=1` : "";
-          const safeDownload = !isExternalLink && isSafeUrl(downloadHref);
-          const docTitle = doc.title?.trim() || "";
-          const docType = doc.document_type?.trim() || "";
-          const docDesc = doc.description?.trim() || "";
-          const primaryTitle = docTitle || docDesc || doc.file_name;
-          const sizeText = !isExternalLink ? formatFileSize(doc.file_size) : "";
-          const formatLabel = isExternalLink
-            ? "Link externo"
-            : doc.file_category
-            ? doc.file_category.toUpperCase()
-            : "";
-          const isVideoDoc =
-            docType.toLowerCase() === "vídeo" ||
-            docType.toLowerCase() === "video" ||
-            doc.file_category === "video";
-          const { dateText, isPublication } = getDocumentDisplayDate(doc);
-
-          const metaParts = [
-            primaryTitle !== doc.file_name ? doc.file_name : "",
-            formatLabel,
-            sizeText,
-          ].filter(Boolean);
-
-          return (
-            <div
-              key={doc.id}
-              className="px-5 py-5 flex flex-col lg:flex-row lg:items-center justify-between gap-5 hover:bg-slate-50/70 transition-colors"
-            >
-              <div className="flex items-start gap-4 sm:gap-5 min-w-0 flex-1">
-                <div className="hidden sm:flex flex-col items-end justify-center w-24 shrink-0 pt-1 text-right">
-                  <span className="text-xs font-bold text-slate-800 tabular-nums">
-                    {dateText}
-                  </span>
-                  <span className="text-[10px] font-medium text-slate-400">
-                    {isPublication ? "Publicação" : "Cadastro"}
-                  </span>
-                </div>
-
-                <div className="flex flex-col sm:flex-row items-start gap-4 sm:gap-5 min-w-0 flex-1">
-                  <PdiDocumentCoverThumb
-                    coverUrl={doc.cover_image}
-                    coverFormat={doc.cover_format}
-                    title={primaryTitle}
-                    fallbackIcon={
-                      isVideoDoc ? (
-                        <Video size={16} />
-                      ) : isExternalLink ? (
-                        <Link2 size={16} />
-                      ) : (
-                        <FileText size={16} />
-                      )
-                    }
-                    onPreview={(url, title) => setLightboxImage({ url, title })}
-                  />
-
-                  <div className="min-w-0 space-y-2 flex-1 pt-0.5">
-                  <div className="flex items-center gap-2 sm:hidden text-[11px] font-semibold text-slate-500 tabular-nums">
-                    <Calendar size={12} className="text-adasa-dark" />
-                    <span>
-                      {isPublication ? "Publicado em" : "Cadastrado em"} {dateText}
-                    </span>
-                  </div>
-
-                  {docType && (
-                    <div>
-                      <span
-                        className={`inline-flex items-center px-2.5 py-0.5 rounded-md border text-[11px] font-extrabold uppercase tracking-wider ${getDocumentTypeBadgeStyle(
-                          docType
-                        )}`}
-                      >
-                        {docType}
-                      </span>
-                    </div>
-                  )}
-
-                  {safeHref ? (
-                    <a
-                      href={href}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-base font-bold text-slate-900 hover:text-adasa-dark hover:underline inline-flex items-center gap-1.5 break-words leading-snug"
-                    >
-                      <span>{primaryTitle}</span>
-                      <ExternalLink size={13} className="opacity-70 shrink-0" />
-                    </a>
-                  ) : (
-                    <p className="text-base font-bold text-slate-900 break-words leading-snug">
-                      {primaryTitle}
-                    </p>
-                  )}
-
-                  {docTitle && docDesc && (
-                    <p className="text-xs sm:text-sm text-slate-600 leading-relaxed whitespace-pre-line">
-                      {docDesc}
-                    </p>
-                  )}
-
-                  {metaParts.length > 0 && (
-                    <p className="text-xs text-slate-500 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 pt-0.5">
-                      {metaParts.map((part, idx) => (
-                        <React.Fragment key={`${doc.id}-meta-${idx}`}>
-                          {idx > 0 && (
-                            <span aria-hidden="true" className="text-slate-300">
-                              ·
-                            </span>
-                          )}
-                          <span className="truncate max-w-[320px]">{part}</span>
-                        </React.Fragment>
-                      ))}
-                    </p>
-                  )}
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0 self-end lg:self-center">
-                {safeHref && (
-                  <a
-                    href={href}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-indigo-50 hover:border-indigo-200 text-xs font-bold text-adasa-dark transition-colors"
-                  >
-                    <ExternalLink size={12} />
-                    Abrir
-                  </a>
-                )}
-                {safeDownload && (
-                  <a
-                    href={downloadHref}
-                    download={doc.file_name}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 transition-colors"
-                  >
-                    <Download size={12} />
-                    Baixar
-                  </a>
-                )}
-              </div>
-            </div>
-          );
-        };
+        const renderDocumentRow = (doc: PdiCentralDocument) => (
+          <PdiDocumentListItem
+            key={doc.id}
+            doc={doc}
+            onPreviewCover={(url, title) => setLightboxImage({ url, title })}
+          />
+        );
 
         const showProgramSection =
           docScopeFilter !== "project" && sortedProgramDocuments.length > 0;
