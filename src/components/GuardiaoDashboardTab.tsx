@@ -205,6 +205,19 @@ function shortenUseLabel(label: string): string {
   return clean.length > 34 ? `${clean.slice(0, 32)}…` : clean;
 }
 
+function shortenMiniUseLabel(label: string): string {
+  const clean = (label || "").trim();
+  if (/descarga de bacias/i.test(clean)) return "Descarga sanit.";
+  if (/lavagem de logradouros/i.test(clean)) return "Lavagem áreas";
+  if (/irriga[çc][ãa]o/i.test(clean)) return "Irrigação";
+  if (/resfriamento|ar-?condicionado/i.test(clean)) return "Resfriamento";
+  if (/ornamental/i.test(clean)) return "Ornamental";
+  if (/reserva t[ée]cnica/i.test(clean)) return "Reserva inc.";
+  if (/lavagem de ve[íi]culos/i.test(clean)) return "Lav. veículos";
+  if (/lavagem de roupas/i.test(clean)) return "Lav. roupas";
+  return clean.length > 15 ? `${clean.slice(0, 14)}…` : clean;
+}
+
 function getCategoryVisual(category: string): {
   badgeClass: string;
   color: string;
@@ -894,15 +907,30 @@ export function GuardiaoDashboardTab({
         useCounts.set(u, (useCounts.get(u) || 0) + 1);
       });
     });
+    const usePalette = [
+      "#008A3F",
+      "#0284C7",
+      "#1A3E8A",
+      "#0EA5E9",
+      "#0D9488",
+      "#475569",
+      "#64748B",
+    ];
     const useChart = Array.from(useCounts.entries())
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "pt-BR"))
       .map(([name, count], idx) => ({
         name,
         shortName: shortenUseLabel(name),
+        miniName: shortenMiniUseLabel(name),
         count,
         pct: filteredAwards.length > 0 ? Math.round((count / filteredAwards.length) * 100) : 0,
-        color: idx === 0 ? "#1A3E8A" : idx === 1 ? "#0284C7" : idx === 2 ? "#008A3F" : "#475569",
-      }))
-      .sort((a, b) => b.count - a.count);
+        color: usePalette[idx % usePalette.length],
+      }));
+    const totalUseOccurrences = useChart.reduce((acc, item) => acc + item.count, 0);
+
+    const editionMiniChart = [...editionBreakdown]
+      .filter((e) => e.total > 0)
+      .sort((a, b) => Number(a.year) - Number(b.year));
 
     const categoryBreakdown = [
       { name: "Pública", count: publicCount, color: CATEGORY_COLORS.Pública },
@@ -920,11 +948,58 @@ export function GuardiaoDashboardTab({
       totalImages,
       linkedCompaniesCount: linkedCompanyIds.size,
       editionBreakdown,
+      editionMiniChart,
       sourceChart,
       useChart,
+      totalUseOccurrences,
       categoryBreakdown,
     };
   }, [filteredAwards, yearOptions]);
+
+  const realizedAwardsSummary = useMemo(() => {
+    if (selectedYear === "TODOS") {
+      if (sortedEvents.length > 0) {
+        const years = Array.from(
+          new Set(sortedEvents.map((ev) => extractEventYear(ev)).filter((y) => y > 0))
+        ).sort((a, b) => a - b);
+        const footerText =
+          years.length > 0
+            ? `Edições: ${years.join(" · ")}`
+            : sortedEvents
+                .map((ev) => ev.award_edition)
+                .filter(Boolean)
+                .slice(0, 3)
+                .join(" · ");
+        return { count: sortedEvents.length, footerText };
+      }
+
+      const fallbackCount = groupedAwardsByEdition.length || yearOptions.length;
+      const ascendingYears = [...yearOptions].sort((a, b) => a - b);
+      return {
+        count: fallbackCount,
+        footerText:
+          ascendingYears.length > 0
+            ? `Edições: ${ascendingYears.join(" · ")}`
+            : "Nenhuma edição registrada",
+      };
+    }
+
+    const matchingEvents = sortedEvents.filter(
+      (ev) => String(extractEventYear(ev)) === selectedYear
+    );
+    if (matchingEvents.length > 0) {
+      return {
+        count: matchingEvents.length,
+        footerText: matchingEvents.map((ev) => ev.award_edition).join(" · "),
+      };
+    }
+
+    return {
+      count: groupedAwardsByEdition.length,
+      footerText:
+        groupedAwardsByEdition.map((g) => g.edition).join(" · ") || `Edição ${selectedYear}`,
+    };
+  }, [sortedEvents, selectedYear, groupedAwardsByEdition, yearOptions]);
 
   const activeAward = useMemo(() => {
     if (!activeAwardId) return null;
@@ -1019,8 +1094,8 @@ export function GuardiaoDashboardTab({
     return (
       <div className="w-full bg-slate-50 rounded-3xl p-6 md:p-8 border border-slate-200 flex flex-col gap-6">
         <div className="bg-adasa-dark rounded-3xl p-8 h-40 animate-pulse" />
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {Array.from({ length: 3 }).map((_, i) => (
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          {Array.from({ length: 4 }).map((_, i) => (
             <div key={i} className="bg-white rounded-2xl border border-slate-200 p-6 h-36 animate-pulse" />
           ))}
         </div>
@@ -1324,9 +1399,31 @@ export function GuardiaoDashboardTab({
           </section>
         ) : (
           <div className="flex flex-col gap-6">
-      {/* DESTAQUES PRINCIPAIS EM 3 BOXES INDEPENDENTES (SEPARADOS DO CABEÇALHO AZUL) */}
-      <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      {/* DESTAQUES PRINCIPAIS EM 4 BOXES INDEPENDENTES (SEPARADOS DO CABEÇALHO AZUL) */}
+      <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm flex flex-col justify-between gap-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold text-slate-500">Premiações Realizadas</p>
+              <div className="flex items-baseline gap-2 mt-2">
+                <p className="text-3xl md:text-4xl font-extrabold tracking-tight text-indigo-700 tabular-nums leading-none">
+                  {realizedAwardsSummary.count}
+                </p>
+                <span className="text-base font-bold text-slate-700">
+                  {realizedAwardsSummary.count === 1 ? "edição" : "edições"}
+                </span>
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-100 text-indigo-700 shrink-0">
+              <Calendar size={22} />
+            </div>
+          </div>
+          <p className="text-xs text-slate-500 tabular-nums pt-3 border-t border-slate-100 leading-relaxed">
+            {realizedAwardsSummary.footerText}
+          </p>
+        </div>
+
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm flex flex-col justify-between gap-3">
           <div className="flex items-start justify-between gap-3">
             <div>
               <p className="text-xs font-semibold text-slate-500">Instituições Premiadas</p>
@@ -1343,15 +1440,74 @@ export function GuardiaoDashboardTab({
               <Award size={22} />
             </div>
           </div>
-          <p className="text-xs text-slate-500 tabular-nums pt-3 border-t border-slate-100 leading-relaxed">
-            {summary.editionBreakdown
-              .filter((e) => e.total > 0)
-              .map((e) => `${e.total} em ${e.year}`)
-              .join(" · ") || "Nenhuma premiação no filtro atual"}
+
+          {summary.editionMiniChart.length > 0 ? (
+            <div
+              className="w-full h-24"
+              aria-label="Mini gráfico de instituições premiadas por ano"
+            >
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={summary.editionMiniChart}
+                  margin={{ top: 16, right: 6, left: 6, bottom: 0 }}
+                  barCategoryGap="24%"
+                >
+                  <XAxis
+                    dataKey="year"
+                    interval={0}
+                    tick={{ fontSize: 10.5, fill: "#475569", fontWeight: 600 }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <YAxis hide domain={[0, "dataMax"]} />
+                  <Tooltip
+                    cursor={{ fill: "rgba(26, 62, 138, 0.08)" }}
+                    content={({ active, payload }) => {
+                      if (!active || !payload || payload.length === 0) return null;
+                      const row = payload[0].payload;
+                      return (
+                        <div className="bg-white border border-slate-200 rounded-xl px-2.5 py-2 shadow-lg text-[11px] space-y-0.5">
+                          <p className="font-bold text-slate-900">{row.edition}</p>
+                          <p className="text-slate-600 tabular-nums">
+                            <span className="font-bold text-adasa-dark">{row.total}</span>{" "}
+                            {row.total === 1 ? "instituição premiada" : "instituições premiadas"}
+                          </p>
+                        </div>
+                      );
+                    }}
+                  />
+                  <Bar
+                    dataKey="total"
+                    fill="#1A3E8A"
+                    radius={[4, 4, 0, 0]}
+                    maxBarSize={28}
+                  >
+                    <LabelList
+                      dataKey="total"
+                      position="top"
+                      fill="#0F172A"
+                      fontSize={11}
+                      fontWeight={700}
+                    />
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          ) : (
+            <p className="text-xs text-slate-400 py-3">
+              Nenhuma premiação no filtro atual.
+            </p>
+          )}
+
+          <p className="text-xs text-slate-500 tabular-nums pt-2.5 border-t border-slate-100 leading-relaxed">
+            {summary.publicCount} pública{summary.publicCount === 1 ? "" : "s"} ·{" "}
+            {summary.residentialCount} residencia{summary.residentialCount === 1 ? "l" : "is"} ·{" "}
+            {summary.commercialCount} comercia{summary.commercialCount === 1 ? "l" : "is"}
+            {summary.industrialCount > 0 ? ` · ${summary.industrialCount} industrial` : ""}
           </p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm flex flex-col justify-between gap-4">
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm flex flex-col justify-between gap-3">
           <div className="flex items-start justify-between gap-3">
             <div>
               <p className="text-xs font-semibold text-slate-500">
@@ -1370,43 +1526,176 @@ export function GuardiaoDashboardTab({
               <Droplets size={22} />
             </div>
           </div>
-          <p className="text-xs text-slate-500 tabular-nums pt-3 border-t border-slate-100 leading-relaxed">
+
+          {summary.sourceChart.length > 0 ? (
+            <div
+              className={`w-full ${
+                summary.sourceChart.length > 4 ? "h-32" : "h-24"
+              }`}
+              aria-label="Mini gráfico de barras dos tipos de fontes alternativas"
+            >
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={summary.sourceChart}
+                  layout="vertical"
+                  margin={{ top: 2, right: 26, left: 0, bottom: 2 }}
+                  barCategoryGap="22%"
+                >
+                  <XAxis type="number" hide domain={[0, "dataMax"]} />
+                  <YAxis
+                    type="category"
+                    dataKey="shortName"
+                    width={94}
+                    interval={0}
+                    tick={{ fontSize: 10.5, fill: "#475569", fontWeight: 600 }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <Tooltip
+                    cursor={{ fill: "rgba(2, 132, 199, 0.08)" }}
+                    content={({ active, payload }) => {
+                      if (!active || !payload || payload.length === 0) return null;
+                      const row = payload[0].payload;
+                      return (
+                        <div className="bg-white border border-slate-200 rounded-xl px-2.5 py-2 shadow-lg text-[11px] space-y-0.5">
+                          <p className="font-bold text-slate-900">{row.name}</p>
+                          <p className="text-slate-600 tabular-nums">
+                            <span className="font-bold text-sky-700">{row.count}</span>{" "}
+                            {row.count === 1 ? "sistema" : "sistemas"} ({row.pct}%)
+                          </p>
+                        </div>
+                      );
+                    }}
+                  />
+                  <Bar
+                    dataKey="count"
+                    radius={[0, 4, 4, 0]}
+                    barSize={10}
+                    background={{ fill: "#F1F5F9", radius: 4 }}
+                  >
+                    {summary.sourceChart.map((entry) => (
+                      <Cell key={entry.name} fill={entry.color} />
+                    ))}
+                    <LabelList
+                      dataKey="count"
+                      position="right"
+                      fill="#0F172A"
+                      fontSize={11}
+                      fontWeight={700}
+                    />
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          ) : (
+            <p className="text-xs text-slate-400 py-3">
+              Nenhuma fonte alternativa no filtro atual.
+            </p>
+          )}
+
+          <p className="text-xs text-slate-500 tabular-nums pt-2.5 border-t border-slate-100 leading-relaxed">
             {summary.combinedSystemsCount}{" "}
             {summary.combinedSystemsCount === 1
               ? "sistema integrado (2+ fontes)"
-              : "sistemas integrados (2+ fontes)"}{" "}
-            ·{" "}
-            {summary.sourceChart
-              .slice(0, 2)
-              .map((s) => `${s.name} (${s.count})`)
-              .join(" · ") || "—"}
+              : "sistemas integrados (2+ fontes)"}
           </p>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm flex flex-col justify-between gap-4">
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm flex flex-col justify-between gap-3">
           <div className="flex items-start justify-between gap-3">
             <div>
               <p className="text-xs font-semibold text-slate-500">
-                Categorias & Empresas Responsáveis
+                Finalidades Não Potáveis
               </p>
               <div className="flex items-baseline flex-wrap gap-x-2 gap-y-1 mt-2">
                 <p className="text-3xl md:text-4xl font-extrabold tracking-tight text-emerald-700 tabular-nums leading-none">
-                  {companies.length}
+                  {summary.useChart.length}
                 </p>
                 <span className="text-sm font-semibold text-slate-600">
-                  {companies.length === 1 ? "empresa cadastrada" : "empresas cadastradas"}
+                  {summary.useChart.length === 1 ? "finalidade" : "finalidades"}
                 </span>
               </div>
             </div>
             <div className="p-3 rounded-xl bg-slate-100 text-emerald-700 shrink-0">
-              <Building2 size={22} />
+              <CheckCircle2 size={22} />
             </div>
           </div>
-          <p className="text-xs text-slate-500 tabular-nums pt-3 border-t border-slate-100 leading-relaxed">
-            {summary.publicCount} pública{summary.publicCount === 1 ? "" : "s"} ·{" "}
-            {summary.residentialCount} residencia{summary.residentialCount === 1 ? "l" : "is"} ·{" "}
-            {summary.commercialCount} comercia{summary.commercialCount === 1 ? "l" : "is"}
-            {summary.industrialCount > 0 ? ` · ${summary.industrialCount} industrial` : ""}
+
+          {summary.useChart.length > 0 ? (
+            <div
+              className={`w-full ${
+                summary.useChart.length >= 7
+                  ? "h-36"
+                  : summary.useChart.length >= 5
+                  ? "h-32"
+                  : "h-24"
+              }`}
+              aria-label="Mini gráfico de barras das finalidades não potáveis por tipo"
+            >
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={summary.useChart}
+                  layout="vertical"
+                  margin={{ top: 2, right: 26, left: 0, bottom: 2 }}
+                  barCategoryGap="20%"
+                >
+                  <XAxis type="number" hide domain={[0, "dataMax"]} />
+                  <YAxis
+                    type="category"
+                    dataKey="miniName"
+                    width={96}
+                    interval={0}
+                    tick={{ fontSize: 10.5, fill: "#475569", fontWeight: 600 }}
+                    axisLine={false}
+                    tickLine={false}
+                  />
+                  <Tooltip
+                    cursor={{ fill: "rgba(0, 138, 63, 0.08)" }}
+                    content={({ active, payload }) => {
+                      if (!active || !payload || payload.length === 0) return null;
+                      const row = payload[0].payload;
+                      return (
+                        <div className="bg-white border border-slate-200 rounded-xl px-2.5 py-2 shadow-lg max-w-[220px] text-[11px] space-y-0.5">
+                          <p className="font-bold text-slate-900">{row.name}</p>
+                          <p className="text-slate-600 tabular-nums">
+                            <span className="font-bold text-emerald-700">{row.count}</span>{" "}
+                            {row.count === 1 ? "sistema" : "sistemas"} ({row.pct}%)
+                          </p>
+                        </div>
+                      );
+                    }}
+                  />
+                  <Bar
+                    dataKey="count"
+                    radius={[0, 4, 4, 0]}
+                    barSize={9}
+                    background={{ fill: "#F1F5F9", radius: 4 }}
+                  >
+                    {summary.useChart.map((entry) => (
+                      <Cell key={entry.name} fill={entry.color} />
+                    ))}
+                    <LabelList
+                      dataKey="count"
+                      position="right"
+                      fill="#0F172A"
+                      fontSize={11}
+                      fontWeight={700}
+                    />
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          ) : (
+            <p className="text-xs text-slate-400 py-3">
+              Nenhuma finalidade não potável no filtro atual.
+            </p>
+          )}
+
+          <p className="text-xs text-slate-500 tabular-nums pt-2.5 border-t border-slate-100 leading-relaxed">
+            {summary.totalUseOccurrences}{" "}
+            {summary.totalUseOccurrences === 1
+              ? "aplicação nos sistemas premiados"
+              : "aplicações nos sistemas premiados"}
           </p>
         </div>
       </section>
